@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Shodan flash cards</title>
+<meta name="claude:search" content="Flash cards for learning the Japanese names of the 60 judo techniques on the Judo Canada Shodan grading list. Each card says a name aloud; flip it for the meaning, how the technique works and what it gets confused with. An examiner mode calls names on a timer for two training partners to demonstrate. Also has a searchable list and a word decoder. Quiet neutral cards with large black lettering and one accent colour; a judo terminology study guide.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f5f4,#131313);--ink:light-dark(#161616,#f1f1ef);--soft:light-dark(#62625f,#a6a6a2);--line:light-dark(#d9d9d6,#383836);
+--card:light-dark(#fff,#1e1e1d);--cink:var(--ink);--csoft:var(--soft);--chip:light-dark(#f0f0ee,#2d2d2b);--acc:light-dark(#c8102e,#ff6f7d);--cacc:var(--acc);--btn:var(--ink);--btnk:var(--bg)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+body.b{--acc:light-dark(#1d4fc4,#8badff)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.5 "Zen Kaku Gothic New","Hiragino Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p{margin:0}h2{font-size:22px;line-height:1.2;font-weight:900}
+.in{max-width:920px;margin:auto;padding-inline:max(4vw,16px)}
+button,input{font:inherit;color:inherit;border-radius:10px}
+button{min-height:44px;border:1px solid var(--line);background:none;padding:8px 16px;font-weight:700;cursor:pointer}
+button:hover{border-color:currentColor}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.go{background:var(--btn);border-color:var(--btn);color:var(--btnk)}
+input{width:100%;min-height:48px;padding:8px 14px;border:1px solid var(--line);background:var(--card);color:var(--cink);margin-top:4px}
+a{color:inherit;font-weight:700;text-decoration-thickness:1px;text-underline-offset:4px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.small{font-size:14px}.soft{color:var(--soft)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{border-bottom:1px solid var(--line)}header .in{padding-top:18px}
+.top{display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between;align-items:center}
+h1{font-size:clamp(24px,3.4vw,32px);line-height:1.1;font-weight:900}
+.who{gap:4px}.who button{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:transparent;color:var(--soft);padding-inline:12px}
+.who [aria-pressed=true]{color:var(--ink);border-color:var(--acc)}
+.who #ren{font-weight:500;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
+nav{display:flex;gap:clamp(16px,4vw,28px);margin-top:8px}nav button{border:0;border-bottom:3px solid transparent;border-radius:0;padding-inline:0;color:var(--soft)}nav [aria-current=page]{border-color:var(--acc);color:var(--ink)}
+#note{background:var(--ink);color:var(--bg);padding:10px 16px;position:fixed;z-index:5;left:16px;right:16px;bottom:16px;width:fit-content;border-radius:10px;margin:auto}#note:empty{display:none}
+.mat{padding-block:16px 40px}
+.seg{gap:6px}.seg button{padding:6px 14px;font-size:15px;color:var(--soft)}.seg [aria-pressed=true]{background:var(--btn);border-color:var(--btn);color:var(--btnk)}
+@media(max-width:640px){.decks{flex-wrap:nowrap;overflow-x:auto;margin-inline:-16px;padding:3px 16px;scrollbar-width:none}.decks button{flex:none}}
+.card{background:var(--card);color:var(--cink);border:1px solid var(--line);border-radius:18px;padding:clamp(22px,4.5vw,48px);margin-block:18px 14px;min-height:clamp(330px,50vh,430px);display:flex;flex-direction:column;justify-content:center;gap:16px}
+.big{font-size:clamp(36px,8vw,76px);font-weight:900;line-height:1.06}.card.back .big{font-size:clamp(28px,5vw,42px)}
+.ja{font-size:clamp(18px,3vw,24px);font-weight:500;color:var(--csoft)}
+.en{font-size:clamp(19px,3vw,24px);font-weight:900;line-height:1.25}.do{font-size:18px;max-width:60ch}
+.mix{max-width:60ch}.mix b{color:var(--cacc)}
+.parts{display:flex;flex-wrap:wrap;gap:6px}.parts span{background:var(--chip);color:var(--cink);padding:6px 12px;border-radius:8px;font-size:15px;line-height:1.35}.parts b{display:block;font-weight:900}
+.bar{height:4px;border-radius:2px;overflow:hidden;background:var(--line);margin:8px 0 14px}.bar i{display:block;height:100%;background:var(--acc)}
+.ctl button{flex:1 1 140px;min-height:56px;font-size:17px}
+section.p{padding-block:24px 72px}
+.grp{margin:32px 0 6px}.grp:first-child{margin-top:22px}
+details{border-top:1px solid var(--line)}summary{cursor:pointer;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 16px;gap:12px;padding:13px 0;align-items:center;list-style:none}summary::-webkit-details-marker{display:none}summary b{font-weight:900}
+.dot{width:14px;height:14px;border:2px solid var(--soft);border-radius:50%}.dot.k{background:var(--acc);border-color:var(--acc)}.dot.l{border-color:var(--acc);background:linear-gradient(90deg,var(--acc) 50%,transparent 50%)}
+.det{display:grid;gap:12px;padding:2px 0 20px}
+.words{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:20px}.words button{text-align:left;line-height:1.35;padding:12px 14px;background:var(--card);color:var(--cink)}.words b{display:block;font-size:19px;font-weight:900}.words span{font-weight:500;color:var(--csoft);font-size:15px}
+dialog{border:1px solid var(--line);border-radius:18px;padding:22px;width:min(420px,calc(100vw - 32px));background:var(--card);color:var(--cink)}dialog::backdrop{background:rgb(0 0 0/.55)}dialog label{display:block;margin:14px 0}
+</style></head><body>
+<header id="hd"><div class="in"><div class="top"><h1>Shodan flash cards</h1><div class="who row" id="who" role="group" aria-label="Who is studying"></div></div>
+<nav aria-label="Sections"><button data-tab="cards">Cards</button><button data-tab="exam">Examiner</button><button data-tab="list">All 60</button><button data-tab="words">Words</button></nav></div></header>
+<div id="note" role="status"></div>
+<main id="main"><p class="in" style="padding-block:40px">Loading your cards…</p></main>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt">Names</h2><label>First judoka<input id="na" maxlength="30"></label><label>Second judoka<input id="nb" maxlength="30"></label><div class="row"><button class="go" id="nsave">Save names</button><button id="nx">Cancel</button></div></dialog>
+<script src="voice.js" async onerror="window.VOICE_ERR=1"></script>
+<script>
+{
+// name | kana | kanji | English | what it is | easily confused with
+const RAW={
+'Te-waza':['hand throws',`
+Seoi-nage|せおいなげ|背負投|Shoulder throw|Keep both hands on the judogi. Turn in with your elbow under Uke's armpit and throw over your shoulder.|Ippon-seoi-nage: there, one hand lets go and clamps Uke's arm.
+Ippon-seoi-nage|いっぽんせおいなげ|一本背負投|One-arm shoulder throw|Hold one sleeve. Your other arm goes under Uke's armpit and clamps their upper arm, then throw over your shoulder.|Seoi-nage: both hands stay on the judogi.
+Tai-otoshi|たいおとし|体落|Body drop|Turn in, stretch one leg across in front of Uke's feet, and pull them over it with your hands. No hip contact.|
+Kata-guruma|かたぐるま|肩車|Shoulder wheel|Drop under Uke, load them across both your shoulders, and wheel them over.|
+Sukui-nage|すくいなげ|掬投|Scoop throw|Reach round Uke's thighs, scoop them up, and throw them backward.|
+Uki-otoshi|うきおとし|浮落|Floating drop|Hands only. Step back and pull Uke sharply down to their front corner.|Sumi-otoshi: that one goes to the back corner.
+Sumi-otoshi|すみおとし|隅落|Corner drop|Hands only. Step outside Uke's foot and drive them down to their back corner.|Uki-otoshi: that one goes to the front corner.`],
+'Koshi-waza':['hip throws',`
+Uki-goshi|うきごし|浮腰|Floating hip throw|Arm round Uke's waist. Float them on one side of your hip and twist. Don't lift.|O-goshi: hips go all the way in and lift.
+O-goshi|おおごし|大腰|Big hip throw|Arm round Uke's waist. Put your hips all the way in, straighten your knees to lift, and throw.|Uki-goshi: only part of the hip, and no lift.
+Koshi-guruma|こしぐるま|腰車|Hip wheel|Arm round Uke's neck. Push your hips right through and wheel Uke over them.|O-goshi: there, the arm goes round the waist.
+Tsurikomi-goshi|つりこみごし|釣込腰|Lifting, pulling hip throw|Keep your collar grip. Lift and pull, drop your hips very low, then straighten your knees.|Tsuri-goshi: that one grips the belt.
+Harai-goshi|はらいごし|払腰|Sweeping hip throw|Turn your hips in and sweep your leg back against the outside of Uke's leg.|Uchi-mata: there, the leg goes up between Uke's legs.
+Tsuri-goshi|つりごし|釣腰|Lifting hip throw|Grip the back of Uke's belt, pull them onto your hip, and lift them over.|Tsurikomi-goshi: that one keeps the collar grip.
+Hane-goshi|はねごし|跳腰|Spring hip throw|Bend your leg, place it against the inside of Uke's leg, and spring them up with hip and leg together.|Harai-goshi: straight leg, sweeping the outside.
+Utsuri-goshi|うつりごし|移腰|Shifting hip throw|A counter to a hip throw. Lift Uke, swing your own hip across in front of them, and throw over it.|Ushiro-goshi: no hip switch, Uke drops straight down.
+Ushiro-goshi|うしろごし|後腰|Rear hip throw|A counter to a hip throw. Hug Uke from behind, lift, and drop them on their back in front of you.|Utsuri-goshi: there, you switch your hip across.`],
+'Ashi-waza':['foot and leg throws',`
+De-ashi-harai|であしはらい|出足払|Advancing foot sweep|Sweep Uke's front foot with your sole just as they step onto it. You may also hear de-ashi-barai.|Okuri-ashi-harai: that one sweeps both feet together.
+Hiza-guruma|ひざぐるま|膝車|Knee wheel|Put your sole on Uke's knee and wheel them round over it.|Sasae-tsurikomi-ashi: same idea, but at the ankle.
+Sasae-tsurikomi-ashi|ささえつりこみあし|支釣込足|Propping, lifting, pulling ankle throw|Block the front of Uke's ankle with your sole and lift and pull them over it.|Hiza-guruma: same idea, but at the knee.
+O-soto-gari|おおそとがり|大外刈|Big outer reap|Step beside Uke and reap the back of their near leg with the back of yours.|O-soto-otoshi: the leg drops, it doesn't reap.
+O-uchi-gari|おおうちがり|大内刈|Big inner reap|From between Uke's legs, reap one leg outward from the inside, throwing them backward. Your right leg takes their left.|Ko-uchi-gari: your right foot takes their right heel.
+Ko-soto-gari|こそとがり|小外刈|Small outer reap|From outside, reap Uke's heel from behind with your sole.|Ko-soto-gake: that one hooks and drives instead of reaping.
+Ko-uchi-gari|こうちがり|小内刈|Small inner reap|From inside, reap Uke's heel with your sole, toward where their toes point. Your right foot takes their right.|O-uchi-gari: your right leg takes their left.
+Okuri-ashi-harai|おくりあしはらい|送足払|Following foot sweep|Move sideways together and sweep both of Uke's feet together with your sole.|De-ashi-harai: that one sweeps only the front foot.
+Uchi-mata|うちまた|内股|Inner thigh throw|Turn in and sweep your leg up between Uke's legs, against the inner thigh.|Harai-goshi: there, the leg sweeps the outside.
+Ko-soto-gake|こそとがけ|小外掛|Small outer hook|Hook Uke's leg from behind, from the outside, and drive them back over the hook.|Ko-soto-gari: that one reaps the foot away.
+Ashi-guruma|あしぐるま|足車|Leg wheel|Turn in, stretch your leg across Uke's knee, and wheel them forward over it.|O-guruma: same idea, but higher, across the hips.
+O-soto-otoshi|おおそとおとし|大外落|Big outer drop|Set up like o-soto-gari, then drop your leg down behind Uke's and throw. No reap.|O-soto-gari: the leg reaps.
+O-guruma|おおぐるま|大車|Big wheel|Turn in, stretch your leg high across Uke's thighs or lower belly, and wheel them forward over it.|Ashi-guruma: same idea, but at the knee.
+O-soto-guruma|おおそとぐるま|大外車|Big outer wheel|Set up like o-soto-gari, but put your leg behind both of Uke's legs and wheel them backward over it.|O-soto-gari: that one reaps only the near leg.`],
+'Ma-sutemi-waza':['sacrifice throws onto your back',`
+Tomoe-nage|ともえなげ|巴投|Circle throw|Sit down close under Uke, put your foot on their lower belly, and throw them over your head.|Sumi-gaeshi: there, your instep hooks the inner thigh.
+Sumi-gaeshi|すみがえし|隅返|Corner reversal|Fall back, hook your instep under Uke's inner thigh, and lift them over your head.|Tomoe-nage: there, the foot goes on the belly.
+Ura-nage|うらなげ|裏投|Rear throw|Hug Uke round the body, lift, and fall straight back, throwing them over your shoulder.|Ushiro-goshi: there, you stay standing.`],
+'Yoko-sutemi-waza':['sacrifice throws onto your side',`
+Yoko-otoshi|よこおとし|横落|Side drop|Slide your leg along the outside of Uke's foot, drop onto your side, and pull them down sideways.|Tani-otoshi: there, the leg goes behind and Uke falls back.
+Tani-otoshi|たにおとし|谷落|Valley drop|Slide your leg behind both of Uke's feet, drop to your side, and take them down to the back corner.|Yoko-otoshi: that one goes sideways.
+Hane-makikomi|はねまきこみ|跳巻込|Springing wraparound|Start hane-goshi, let go of the collar, wrap Uke's arm, and roll down with them.|Soto-makikomi: no springing leg.
+Soto-makikomi|そとまきこみ|外巻込|Outer wraparound|Let go of the collar, swing your arm over Uke's arm to clamp it in your armpit, and roll down with them.|Hane-makikomi: that one starts from hane-goshi.
+Uki-waza|うきわざ|浮技|Floating technique|Pull Uke to the front corner, stretch your leg out to block their foot, and fall to your side to throw them over.|Yoko-otoshi: that one goes directly sideways.
+Yoko-wakare|よこわかれ|横分|Side separation|Drop down across in front of Uke with both legs stretched out, and throw them over your body.|Uki-waza: there, one leg blocks Uke's foot.
+Yoko-guruma|よこぐるま|横車|Side wheel|Often a counter. Arm round Uke's waist, slip your leg between theirs, drop to your side, and wheel them over.|Ura-nage: that one goes straight back.
+Yoko-gake|よこがけ|横掛|Side hook|Tip Uke to the side, sweep their ankle with your sole, and fall beside them so they land on their back.|Sasae-tsurikomi-ashi: there, you stay standing.`],
+'Osae-waza':['holds',`
+Kesa-gatame|けさがため|袈裟固|Scarf hold|Sit at Uke's side with one arm round their neck and the other trapping their arm. Legs spread wide.|Kuzure-kesa-gatame: the arm goes under Uke's armpit.
+Kata-gatame|かたがため|肩固|Shoulder hold|Pin Uke's own arm against their neck with your head, and lock your arms round both.|
+Kuzure-kami-shiho-gatame|くずれかみしほうがため|崩上四方固|Modified upper four-corner hold|From the head end, shifted to one side. Wrap one of Uke's arms to grip the collar; your other hand holds the belt.|Kami-shiho-gatame: straight on, both hands on the belt.
+Yoko-shiho-gatame|よこしほうがため|横四方固|Side four-corner hold|Chest to chest from the side, one arm round the neck and the other between Uke's legs.|
+Tate-shiho-gatame|たてしほうがため|縦四方固|Lengthwise four-corner hold|Sit astride Uke, chest down, facing their head. Legs clamp their body.|
+Kuzure-kesa-gatame|くずれけさがため|崩袈裟固|Modified scarf hold|Sit as in kesa-gatame, but put your arm under Uke's armpit instead of round the neck.|Kesa-gatame: the arm goes round the neck.
+Kami-shiho-gatame|かみしほうがため|上四方固|Upper four-corner hold|From the head end, chest on chest. Reach under both of Uke's shoulders and grip the belt each side.|Kuzure-kami-shiho-gatame: shifted to one side, one hand on the collar.`],
+'Shime-waza':['strangles',`
+Nami-juji-jime|なみじゅうじじめ|並十字絞|Normal cross strangle|Face Uke, hands crossed on the collar. Both palms down, thumbs inside.|Gyaku is both palms up. Kata is one of each.
+Gyaku-juji-jime|ぎゃくじゅうじじめ|逆十字絞|Reverse cross strangle|Face Uke, hands crossed on the collar. Both palms up, fingers inside.|Nami is both palms down. Kata is one of each.
+Kata-juji-jime|かたじゅうじじめ|片十字絞|Half cross strangle|Face Uke, hands crossed on the collar. One palm up, one palm down.|Nami is both palms down. Gyaku is both palms up.
+Hadaka-jime|はだかじめ|裸絞|Naked strangle|From behind, forearm across the neck with your hands locked. No grip on the judogi.|Okuri-eri-jime: that one uses the collar.
+Okuri-eri-jime|おくりえりじめ|送襟絞|Sliding collar strangle|From behind, pull one collar across the neck. Your other hand goes under Uke's armpit and pulls the opposite lapel down.|Kata-ha-jime: there, the other arm lifts Uke's arm.
+Kata-ha-jime|かたはじめ|片羽絞|Single wing strangle|From behind, pull one collar across the neck. Your other arm lifts Uke's arm and slides behind their head.|Okuri-eri-jime: there, the other hand pulls the lapel down.`],
+'Kansetsu-waza':['armlocks',`
+Ude-garami|うでがらみ|腕緘|Arm entanglement|Uke's arm is bent. Hold the wrist, thread your other arm under, grip your own wrist, and turn the arm.|All the others here lock a straight arm.
+Ude-hishigi-juji-gatame|うでひしぎじゅうじがため|腕挫十字固|Cross armlock|Lie at a right angle to Uke with their arm between your thighs, and raise your hips.|
+Ude-hishigi-ude-gatame|うでひしぎうでがため|腕挫腕固|Arm armlock|Trap Uke's wrist against your neck and shoulder, and press the elbow with both hands.|
+Ude-hishigi-hiza-gatame|うでひしぎひざがため|腕挫膝固|Knee armlock|Trap Uke's arm and press your knee against the elbow.|
+Ude-hishigi-waki-gatame|うでひしぎわきがため|腕挫腋固|Armpit armlock|Hold Uke's wrist with both hands and clamp the arm under your armpit, pressing on the elbow.|Ude-hishigi-hara-gatame: there, your stomach presses.
+Ude-hishigi-hara-gatame|うでひしぎはらがため|腕挫腹固|Stomach armlock|Hold Uke's wrist and press your stomach against the elbow.|Ude-hishigi-waki-gatame: there, the arm is in your armpit.`]};
+const W={o:'big',ko:'small',soto:'outside',uchi:'inside',gari:'reap',gake:'hook',goshi:'hip',nage:'throw',otoshi:'drop',guruma:'wheel',gaeshi:'reversal',harai:'sweep',ashi:'foot or leg',de:'advancing',okuri:'following, sliding',hiza:'knee',sasae:'prop',tsurikomi:'lift and pull in',tsuri:'lift',uki:'floating',seoi:'carry on the back',ippon:'one',tai:'body',kata1:'shoulder',kata2:'one side, single',sukui:'scoop',sumi:'corner',hane:'spring',utsuri:'shift',ushiro:'behind',mata:'thigh',tomoe:'swirl, circle',ura:'rear',yoko:'side',tani:'valley',makikomi:'wrap and roll in',waza:'technique',wakare:'separate',kesa:'sash, scarf',gatame:'hold or lock',kuzure:'modified',kami:'upper, head end',shiho:'four corners',tate:'lengthwise',nami:'normal',gyaku:'reverse',juji:'cross',jime:'strangle',hadaka:'naked',eri:'collar',ha:'wing',ude:'arm',garami:'entangle',hishigi:'crush',waki:'armpit',hara:'stomach'};
+const wid=(t,n)=>t=='koshi'?'goshi':t=='kata'?(/guruma|gatame/.test(n)?'kata1':'kata2'):t;
+const T=Object.entries(RAW).flatMap(([g,[,r]])=>r.trim().split('\n').map(l=>{const [n,kana,kj,en,d,mix]=l.split('|');return{id:n.toLowerCase(),n,kana,kj,en,d,mix,g,p:n.toLowerCase().split('-').map(t=>[t,wid(t,n)])}}));
+const BY=Object.fromEntries(T.map(t=>[t.id,t]));
+const DECK=[['all','All 60',()=>1],['throws','Throws',t=>/^(Te|Koshi|Ashi|Ma|Yoko)/.test(t.g)],['te','Te-waza',t=>t.g=='Te-waza'],['koshi','Koshi-waza',t=>t.g=='Koshi-waza'],['ashi','Ashi-waza',t=>t.g=='Ashi-waza'],['sutemi','Sutemi-waza',t=>/sutemi/.test(t.g)],['osae','Holds',t=>t.g=='Osae-waza'],['shime','Strangles',t=>t.g=='Shime-waza'],['kan','Armlocks',t=>t.g=='Kansetsu-waza']];
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let S={p:'a',tab:'cards',deck:'all',dir:'name',q:null,ix:0,open:false,again:[],xd:'mock',sec:20,word:'',find:''};
+let setup={},prog={},db=null,ready=false,X=null,tick=0,tts=null,ja=null,chain=Promise.resolve();
+const nm=p=>setup[p]||(p=='a'?'Judoka 1':'Judoka 2'),K=()=>prog[S.p]?.k||{},lv=id=>{const n=K()[id];return typeof n=='number'?n:-1};
+const deck=d=>T.filter(DECK.find(x=>x[0]==d)[2]);
+const shuf=a=>{a=[...a];for(let i=a.length;i>1;){const j=Math.random()*i--|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+let nt=0;const say=(m,keep)=>{clearTimeout(nt);$('note').textContent=m;if(m&&!keep)nt=setTimeout(()=>$('note').textContent='',6000)};
+const btn=(on,attr,txt)=>`<button type="button" aria-pressed="${!!on}" ${attr}>${txt}</button>`;
+const put=(path,data)=>{if(db)chain=chain.then(()=>db.doc(path).set(data)).catch(()=>say('Not saved. Check your connection, or ask for edit access to this page.'))};
+
+// voice: the device's Japanese voice first, then Claude's
+const pickVoice=()=>{try{ja=speechSynthesis.getVoices().find(v=>/^ja/i.test(v.lang))||null}catch{ja=null}};
+pickVoice();try{speechSynthesis.addEventListener('voiceschanged',()=>{const had=ja;pickVoice();if(!had&&ja&&ready&&!X)render()})}catch{}
+const canSpeak=()=>!window.VOICE_ERR||ja||tts;
+// recorded names play through one audio element, so a first tap unlocks it for the timed calls too
+const au=new Audio(),urls={};au.preload='auto';
+try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
+const mark=id=>document.querySelectorAll('[data-say]').forEach(b=>{b.dataset.l??=b.textContent;const t=b.dataset.say==id?'Playing…':b.dataset.l;if(b.textContent!=t)b.textContent=t});
+au.onended=au.onerror=()=>mark('');
+const clip=id=>{const b=window.VOICE?.[id];if(!b)return'';if(!urls[id]){const r=atob(b);urls[id]=URL.createObjectURL(new Blob([Uint8Array.from(r,c=>c.charCodeAt(0))],{type:'audio/mpeg'}))}return urls[id]};
+function speak(t){
+  const u=clip(t.id);
+  if(u){au.pause();au.src=u;const p=au.play();mark(t.id);p?.catch(e=>{if(e?.name=='AbortError')return;mark('');say(e?.name=='NotAllowedError'?'Your phone blocked the sound. Tap the sound button to allow it.':'The recording didn\'t play. Reopen the page and try again.')});return}
+  if(!window.VOICE_ERR)return say('The recordings are still loading. Try again in a moment.');
+  if(ja){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.kana);u.voice=ja;u.lang='ja-JP';u.rate=.85;speechSynthesis.speak(u);return}catch{}}
+  if(tts)tts.speak(t.kana,{rate:.85}).catch(e=>{if(e?.code=='not_granted'){tts=null}})}
+const hear=(id,l='Hear it')=>canSpeak()?`<button type="button" data-say="${id}">${l}</button>`:'';
+const yt=t=>`<a href="https://www.youtube.com/results?search_query=${encodeURIComponent('Kodokan Judo '+t.n)}" target="_blank" rel="noopener">Find the video</a>`;
+const parts=t=>`<div class="parts">${t.p.map(([a,w])=>`<span><b>${a}</b>${W[w]}</span>`).join('')}</div>`;
+const mix=t=>t.mix?`<p class="mix"><b>Don't mix up:</b> ${t.mix}</p>`:'';
+const decks=(cur,attr,extra='')=>`<div class="row seg decks">${extra}${DECK.map(([k,l])=>btn(k==cur,`${attr}="${k}"`,l)).join('')}</div>`;
+
+function round(only){
+  const r=id=>{const n=lv(id);return n==0?0:n<0?1:n+1},pool=only||deck(S.deck).map(t=>t.id);
+  S.q=only?shuf(only):shuf(pool).sort((a,b)=>r(a)-r(b)).slice(0,10);S.ix=0;S.open=false;S.again=[]}
+function cardsView(){
+  if(!S.q)round();
+  const d=deck(S.deck),kn=d.filter(t=>lv(t.id)>1).length,t=BY[S.q[S.ix]];let c;
+  if(!t)c=`<div class="card"><div class="big">Round done</div><p class="do">${S.again.length?'To go over: '+S.again.map(i=>BY[i].n).join(', '):'You knew every card in this round.'}</p></div><div class="row ctl"><button type="button" class="go" id="more">Next 10</button>${S.again.length?'<button type="button" id="miss">Repeat missed</button>':''}</div>`;
+  else if(!S.open)c=`<div class="card">${S.dir=='name'?`<div class="big">${t.n}</div><p class="ja" lang="ja">${t.kj}</p>`:`<p class="en">${t.en}</p><p class="do">${t.d}</p>`}</div><div class="row ctl"><button type="button" class="go" id="flip">${S.dir=='name'?'Show technique':'Show name'}</button>${S.dir=='name'?hear(t.id):''}</div>`;
+  else c=`<div class="card back"><div><div class="big">${t.n}</div><p class="ja"><span lang="ja">${t.kj}</span>, ${RAW[t.g][0]}</p></div><p class="en">${t.en}</p>${parts(t)}<p class="do">${t.d}</p>${mix(t)}<div class="row">${hear(t.id)}${yt(t)}</div></div><div class="row ctl"><button type="button" class="go" id="yes">Knew it</button><button type="button" id="no">Missed it</button></div>`;
+  return `<section class="mat"><div class="in">${decks(S.deck,'data-deck')}<p style="margin-top:16px"><b>${esc(nm(S.p))} knows ${kn} of ${d.length}</b>${t?`, card ${S.ix+1} of ${S.q.length}`:''}</p><div class="bar" style="margin-bottom:0"><i style="width:${kn/d.length*100}%"></i></div>${c}
+  <div class="row seg" style="margin-top:22px">${btn(S.dir=='name','data-dir="name"','Name first')}${btn(S.dir!='name','data-dir="desc"','Technique first')}</div><p class="small" style="margin-top:8px">Name first matches the exam: stand up and show the technique before you flip the card. A card counts as known after two right answers in a row, and missed cards come back first. No sound? Turn up the volume and switch off silent mode.</p></div></section>`}
+
+const LEN=[10,20,30,45];
+function examList(){if(S.xd!='mock')return shuf(deck(S.xd)).map(t=>t.id);const k=(d,n)=>shuf(deck(d)).slice(0,n).map(t=>t.id);return[...k('throws',8),...k('osae',3),...k('shime',3),...k('kan',3)]}
+function examView(){let b;
+  if(!X)b=`<h2>What should the examiner call?</h2><div style="margin:12px 0 22px">${decks(S.xd,'data-xd',btn(S.xd=='mock','data-xd="mock"','Mock exam'))}</div><h2>Time for each technique</h2><div class="row seg" style="margin:12px 0 22px">${LEN.map(n=>btn(S.sec==n,`data-sec="${n}"`,n+' seconds')).join('')}</div><p class="do">${S.xd=='mock'?'17 names at random, as many as the Shodan exam asks for: 8 throws, 3 holds, 3 strangles, 3 armlocks.':`${deck(S.xd).length} names in random order.`} ${canSpeak()?'Put the phone beside the mat with the volume up and silent mode off. Each name is called, then the next one follows by itself.':'This device has no voice available, so one of you reads each name aloud.'}</p><div class="row ctl" style="margin-top:18px"><button type="button" class="go" id="xgo">Start calling</button></div>`;
+  else if(X.ix>=X.l.length)b=`<div class="card"><div class="big">Yame!</div><p class="do">All ${X.l.length} called: ${X.l.map(i=>BY[i].n).join(', ')}.</p></div><div class="row ctl"><button type="button" class="go" id="xagain">Call a new set</button><button type="button" id="xend">Change settings</button></div>`;
+  else{const t=BY[X.l[X.ix]];b=`<p><b>${X.ix+1} of ${X.l.length}</b></p><div class="bar" style="margin-bottom:0"><i id="xb" style="width:${X.left/S.sec*100}%"></i></div><div class="card"><div class="big">${t.n}</div><p class="ja" lang="ja">${t.kj}</p>${X.show?`<p class="en">${t.en}</p><p class="do">${t.d}</p>${mix(t)}`:''}</div><div class="row ctl"><button type="button" class="go" id="xp">${X.on?'Pause':'Resume'}</button><button type="button" id="xs">${X.show?'Hide':'Show'} technique</button>${hear(t.id,'Say again')}<button type="button" id="xn">Next</button><button type="button" id="xend">Stop</button></div>`}
+  return `<section class="mat"><div class="in">${b}</div></section>`}
+function xrun(){clearInterval(tick);let at=Date.now();if(X?.on)tick=setInterval(()=>{const n=Date.now();X.left-=(n-at)/1000;at=n;if(X.left<=0)return xnext();if($('xb'))$('xb').style.width=X.left/S.sec*100+'%'},200)}
+function xnext(){X.ix++;X.left=S.sec;X.show=false;const t=BY[X.l[X.ix]];if(!t){X.on=false}render();xrun();if(t)speak(t)}
+function xstart(){X={l:examList(),ix:-1,left:S.sec,on:true,show:false};xnext()}
+
+const rows=()=>{const f=S.find.toLowerCase().replace(/[\s-]/g,'');
+  return Object.entries(RAW).map(([g,[gd]])=>{const l=T.filter(t=>t.g==g&&(!S.word||t.p.some(p=>p[1]==S.word))&&(!f||(t.n+t.en+t.kj+t.kana).toLowerCase().replace(/[\s-]/g,'').includes(f)));
+    return l.length?`<h2 class="grp">${g}, <span class="soft">${gd}</span></h2>${l.map(t=>{const n=lv(t.id);return `<details><summary><b>${t.n}</b><span>${t.en}</span><span class="dot ${n>1?'k':n>=0?'l':''}" role="img" aria-label="${n>1?'Known':n>=0?'Learning':'Not studied'}"></span></summary><div class="det"><p class="soft" lang="ja">${t.kj} ${t.kana}</p>${parts(t)}<p>${t.d}</p>${mix(t)}<div class="row">${hear(t.id)}${yt(t)}</div></div></details>`}).join('')}`:''}).join('')||'<p style="margin-top:20px">No technique matches that. Try part of the name, such as "guruma".</p>'};
+const wl=w=>w.replace(/\d/,'');
+const listView=()=>`<section class="p"><div class="in"><label>Search by name or meaning<input id="find" type="search" value="${esc(S.find)}"></label>${S.word?`<p style="margin-top:12px"><button type="button" id="unw">Showing "${wl(S.word)}" (${W[S.word]}). Show all</button></p>`:''}<p class="small soft" style="margin-top:12px">Filled dot: ${esc(nm(S.p))} knows it. Half dot: still learning.</p><div id="rows">${rows()}</div></div></section>`;
+function wordsView(){const c={};T.forEach(t=>new Set(t.p.map(p=>p[1])).forEach(w=>c[w]=(c[w]||0)+1));
+  return `<section class="p"><div class="in"><h2>Learn the words and the names explain themselves</h2><p style="max-width:65ch;margin-top:10px">All 60 names are built from these ${Object.keys(W).length} words. O-soto-gari is just big, outside, reap. The most common come first; tap one to see every technique that uses it.</p><p style="max-width:65ch;margin-top:10px">Two things to listen for: a first sound can harden inside a name (koshi becomes goshi, kuruma becomes guruma), and "kata" is two different words, shoulder or one side.</p><div class="words">${Object.keys(W).sort((a,b)=>c[b]-c[a]).map(w=>`<button type="button" data-word="${w}"><b>${wl(w)}</b><span>${W[w]}, in ${c[w]}</span></button>`).join('')}</div></div></section>`}
+
+function render(){if(!ready)return;document.body.className=S.p=='b'?'b':'';
+  $('who').innerHTML=['a','b'].map(p=>btn(S.p==p,`data-p="${p}"`,esc(nm(p)))).join('')+'<button type="button" id="ren">Names</button>';
+  document.querySelectorAll('nav button').forEach(b=>b.dataset.tab==S.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  const sx=document.querySelector('.decks')?.scrollLeft||0;$('main').innerHTML={cards:cardsView,exam:examView,list:listView,words:wordsView}[S.tab]();const dk=document.querySelector('.decks');if(dk)dk.scrollLeft=sx}
+function grade(ok){const id=S.q[S.ix];
+  prog[S.p]={...prog[S.p],k:{...K(),[id]:ok?Math.min(5,Math.max(0,lv(id))+1):0}};put('cards/'+S.p,prog[S.p]);
+  if(!ok&&!S.again.includes(id))S.again.push(id);
+  S.ix++;S.open=false;render();$('flip')?.focus({preventScroll:true})}
+
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!ready)return;const d=b.dataset,i=b.id;
+  if(d.say)speak(BY[d.say]);
+  else if(d.p){if(S.p!=d.p){S.p=d.p;S.q=null}render()}
+  else if(d.tab){if(X){clearInterval(tick);X=null;au.pause()}S.tab=d.tab;if(d.tab=='list')S.word='';render()}
+  else if(d.deck){S.deck=d.deck;S.q=null;render()}
+  else if(d.dir){S.dir=d.dir;S.open=false;render()}
+  else if(d.xd){S.xd=d.xd;render()}else if(d.sec){S.sec=+d.sec;render()}
+  else if(d.word){S.word=d.word;S.find='';S.tab='list';render();scrollTo(0,0)}
+  else if(i=='unw'){S.word='';render()}
+  else if(i=='flip'){S.open=true;render();if(S.dir!='name')speak(BY[S.q[S.ix]]);$('yes').focus({preventScroll:true})}
+  else if(i=='yes'||i=='no')grade(i=='yes');
+  else if(i=='more'){S.q=null;render()}else if(i=='miss'){round(S.again);render()}
+  else if(i=='xgo'||i=='xagain')xstart();
+  else if(i=='xp'){X.on=!X.on;render();xrun()}else if(i=='xs'){X.show=!X.show;render()}
+  else if(i=='xn')xnext();else if(i=='xend'){clearInterval(tick);X=null;au.pause();render()}
+  else if(i=='ren'){$('na').value=setup.a||'';$('nb').value=setup.b||'';$('dlg').showModal()}
+  else if(i=='nx')$('dlg').close();
+  else if(i=='nsave'){setup={...setup,a:$('na').value.trim(),b:$('nb').value.trim()};put('setup/main',setup);$('dlg').close();render()}});
+document.addEventListener('input',e=>{if(e.target.id=='find'){S.find=e.target.value;$('rows').innerHTML=rows()}});
+
+async function boot(sv){
+  if(sv?.p)S={...S,...sv};window.claude?.hot?.snapshot?.(()=>({...S}));
+  const got={},slow=setTimeout(()=>{if(!ready)say('Your saved progress is taking a while to arrive. Check your connection.',1)},10000);
+  const open=()=>{ready=true;clearTimeout(slow);render()};
+  const use=async n=>{try{return await window.claude?.use?.(n)||null}catch{return null}};
+  use('tts').then(t=>{tts=t;if(t&&!ja&&ready&&!X&&S.tab!='list')render()});
+  db=await use('db');if(!db){open();return say('Progress can\'t be saved in this view, but everything else works.')}
+  const err=()=>{clearTimeout(slow);if(!ready)open();say('Can\'t reach your saved progress. Reopen the page to save new answers.',1);db=null};
+  const on=(k,x)=>{if(!x.metadata.fromCache)got[k]=1;if(!ready){if(got.s&&got.c){$('note').textContent='';open()}}else if(S.tab=='cards')render();else if(S.tab=='list')$('rows').innerHTML!=null&&!document.querySelector('details[open]')&&($('rows').innerHTML=rows())};
+  db.doc('setup/main').onSnapshot(x=>{setup=x.exists?{...x.data()}:{};on('s',x)},err);
+  db.collection('cards').onSnapshot(x=>{if(!x.metadata.hasPendingWrites)prog=Object.fromEntries(x.docs.map(d=>[d.id,d.data()]));on('c',x)},err)}
+window.__T=T;window.__W=W;
+if(window.claude?.hot?.ready)window.claude.hot.ready(boot);else boot(window.claude?.hot?.data);
+}
+</script></body></html>
