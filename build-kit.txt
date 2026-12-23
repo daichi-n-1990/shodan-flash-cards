@@ -1,0 +1,994 @@
+Build files for the detailed figures in the Shodan flash cards app (the page does not load this file).
+
+Order: get MakeHuman's CC0 data (github.com/makehumancommunity/makehuman: 3dobjs, rigs, targets/macrodetails) into /home/claude/src/mh; pip install 'jax[cpu]' scipy playwright; npm three@0.149.0.
+rig.py -> rig.npz; garment.py -> gar.npz; gcc -O3 -march=native -ffast-math -shared -fPIC cloth.c -o libcloth.so -lm
+One technique = one module (osotogari.py etc.): targets read off the Kodokan video. `python3 build.py <module> draft` solves the motion in about 80 s; view.py renders it; `python3 build.py <module>` does the full solve, the checks and the cloth (about 2.5 min); contact.py shows close-ups of the contact; `python3 export.py <module> <card id>` writes clip-<id>.json. Steps, camera and markers go in CLIPS in fig.js.
+Done: uchi-mata, o-soto-gari, o-soto-otoshi, hiza-guruma, sasae-tsurikomi-ashi, harai-goshi.
+Lessons: Uke's free arm needs an explicit path clear of Tori; give the pulling hand its whole arc (ARC), not just an end point; take Uke's fall from the footage; check in the video which leg stays on the mat. The Kodokan demonstrator is left-handed in uchi-mata, harai-goshi, o-soto-gari and o-soto-otoshi (mirrored here), right-handed in hiza-guruma and sasae-tsurikomi-ashi. m.sole() presses a sole on a point of the partner's body.
+
+=====FILE body.py=====
+import json,re,numpy as np
+R='/home/claude/src/mh/makehuman/data/'
+V=[];F=[];g=None;G={}
+for l in open(R+'3dobjs/base.obj'):
+    if l.startswith('v '):V.append([float(x) for x in l.split()[1:4]])
+    elif l.startswith('g '):g=l.split()[1]
+    elif l.startswith('f '):
+        f=[int(p.split('/')[0])-1 for p in l.split()[1:]];G.setdefault(g,[]).append(f)
+V=np.array(V)
+def target(name,w):
+    for l in open(R+'targets/macrodetails/'+name+'.target'):
+        if l[0]=='#' or not l.strip():continue
+        p=l.split();V[int(p[0])]+=w*np.array([float(x) for x in p[1:4]])
+target('caucasian-male-young',1.)
+target('universal-male-young-averagemuscle-averageweight',.55);target('universal-male-young-maxmuscle-averageweight',.45)
+sk=json.load(open(R+'rigs/default.mhskel'));W=json.load(open(R+'rigs/default_weights.mhw'))['weights']
+J={k:V[v].mean(0) for k,v in sk['joints'].items()}
+B=sk['bones'];head={b:J[B[b]['head']] for b in B};tail={b:J[B[b]['tail']] for b in B}
+body=np.unique(np.concatenate([np.array(f) for f in G['body']]))
+lo=V[body].min(0);hi=V[body].max(0);S=1.74/(hi[1]-lo[1])
+def cv(p):p=np.asarray(p,float);q=(p-np.array([0,lo[1],0]))*S;return np.stack([q[...,2],q[...,0],q[...,1]],-1) # x fwd, y left, z up
+if __name__=='__main__':
+    print({k:len(v) for k,v in G.items() if not k.startswith('joint')});print(len(body),S)
+    for b in ['root','spine05','spine04','spine03','spine02','spine01','neck01','head','clavicle.L','shoulder01.L','upperarm01.L','upperarm02.L','lowerarm01.L','lowerarm02.L','wrist.L','metacarpal1.L','finger1-1.L','finger2-1.L','finger2-3.L','upperleg01.L','upperleg02.L','lowerleg01.L','lowerleg02.L','foot.L','toe1-1.L','toe3-1.L']:print(b,B[b]['parent'],cv(head[b]).round(3),cv(tail[b]).round(3))
+
+=====FILE build.py=====
+# python3 build.py <module> [draft|cloth]   solves the motion, checks it, then runs the cloth
+import sys,importlib,time
+from solve import *
+import cloth
+from scipy.ndimage import gaussian_filter1d as gf
+name=sys.argv[1];mode=sys.argv[2] if len(sys.argv)>2 else '';M=importlib.import_module(name);m=M.m;t=m.t
+def qc(Q):
+    for i,c in enumerate('TU'):
+        G,P=map(np.array,fk(jnp.asarray(Q[i]),jnp.asarray(m.R[c])));d=np.diff(P,n=2,axis=0);f=((d[1:]*d[:-1]).sum(2)<0)&(np.minimum(np.linalg.norm(d[1:],axis=2),np.linalg.norm(d[:-1],axis=2))>.006);print(c,'shaky',[(JN[j],[round(float(t[k+1]),2) for k in np.where(f[:,j])[0]]) for j in range(NJ) if f[:,j].any()])
+        for c2,sd,a,b_ in getattr(M,'PL',[]):
+            if c2==c:b=np.array(pt(G,P,'foot'+sd,h['toes'+sd]*np.array([1,1,0])));k=(t>a+.05)&(t<b_-.05);print('planted',c+sd,a,'drift cm',round(float(np.ptp(b[k][:,:2],axis=0).max()*100),1))
+        lo=min((float((P[:,j,2]).min()),JN[j]) for j in range(NJ));print(c,'lowest joint',lo)
+    G,P=fk(jnp.asarray(Q[0]),jnp.asarray(m.R['T']));hl=np.array(pt(G,P,'handL',PC['L']));tg=m.path(M.K(M.ARC));e=np.linalg.norm(hl-tg,axis=1);k=(t>=M.ARC[0][0]+M.s0)&(t<=M.ARC[-1][0]+M.s0);print('pulling hand off its path, cm: worst',round(float(e[k].max()*100),1),'at',round(float(t[k][e[k].argmax()]),2),'mean',round(float(e[k].mean()*100),1))
+if mode=='cloth':Q=np.load(name+'_q.npy')
+else:
+    Q=m.solve((500,1100,200) if mode=='draft' else (900,2600,800));Q=gf(Q,.8,axis=1,mode='nearest');np.save(name+'_q.npy',Q)
+m.report(Q);qc(Q);m.export(Q,name+'.npz')
+if mode!='draft':cloth.run(name+'.npz',M.GR,out=name+'_cl.npz')
+
+=====FILE close.py=====
+import asyncio,sys,numpy as np
+from view import *
+name=sys.argv[1];d=np.load(name+'.npz');cl=dict(np.load(name+'_cl.npz'));jobs=[]
+for t,cams in eval(sys.argv[2]):
+    i=int(round(t*float(d['fps'])));jobs.append((frame(d['TG'][i],d['TP'][i],d['UG'][i],d['UP'][i],cl,i),cams,f'{t:.2f}'))
+asyncio.run(run(jobs,name+'_close.jpg',int(sys.argv[3]) if len(sys.argv)>3 else 620,int(sys.argv[3]) if len(sys.argv)>3 else 620,3))
+
+=====FILE cloth.c=====
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
+typedef float f;
+/* XPBD cloth. Each vertex may stray at most dmax from its skinned anchor and never goes behind the body surface. */
+void sim(int nv,int nf,int sub,int it,f fps,const f*A/*nf*nv*3 anchors*/,const f*B/*body points*/,const f*N/*body normals*/,const f*dmax,const f*goal,const f*back,
+ int ne,const int*E,const f*L0,const f*comp,const f*sten,int nc,const f*C0/*nf*nc*3*/,const f*C1,const f*cr,const unsigned char*cm/*nv*nc mask*/,
+ const f*gw/*nf*nv grip weight*/,const f*gp/*nf*nv*3*/,f grav,f damp,f*out){
+ f*x=malloc(nv*12),*p=malloc(nv*12),*a=malloc(nv*12),*b=malloc(nv*12),*n=malloc(nv*12),*c0=malloc(nc*12),*c1=malloc(nc*12),*lam=malloc(ne*4);
+ f dt=1/fps/sub;memcpy(x,A,nv*12);memcpy(p,A,nv*12);
+ for(int F=-14;F<nf;F++){ /* let it settle on the first pose */
+  int f0=F<0?0:F,f1=F<0?0:(F+1<nf?F+1:F);
+  if(F>=0)memcpy(out+(size_t)F*nv*3,x,nv*12);
+  for(int s=0;s<sub;s++){f u=(s+1.f)/sub;
+   #define LP(d,S,k) for(int i=0;i<(k)*3;i++)d[i]=S[(size_t)f0*(k)*3+i]*(1-u)+S[(size_t)f1*(k)*3+i]*u;
+   LP(a,A,nv)LP(b,B,nv)LP(n,N,nv)LP(c0,C0,nc)LP(c1,C1,nc)
+   for(int i=0;i<nv;i++){for(int k=0;k<3;k++){f v=(x[i*3+k]-p[i*3+k])*damp;p[i*3+k]=x[i*3+k];if(v>.05f)v=.05f;if(v<-.05f)v=-.05f;x[i*3+k]+=v;}x[i*3+2]-=grav*dt*dt;
+    for(int k=0;k<3;k++)x[i*3+k]+=(a[i*3+k]-x[i*3+k])*goal[i];}
+   memset(lam,0,ne*4);
+   for(int q=0;q<it;q++){
+    for(int e=0;e<ne;e++){int i=E[e*2]*3,j=E[e*2+1]*3;f d[3]={x[i]-x[j],x[i+1]-x[j+1],x[i+2]-x[j+2]};f l=sqrtf(d[0]*d[0]+d[1]*d[1]+d[2]*d[2])+1e-9f,C=l-L0[e],k=C<0?comp[e]:sten[e];f al=k/(dt*dt),dl=(-C-al*lam[e])/(2+al);lam[e]+=dl;for(int m=0;m<3;m++){f g=d[m]/l*dl;x[i+m]+=g;x[j+m]-=g;}}
+    for(int i=0;i<nv;i++){f*X=x+i*3;
+     f g0=gw[(size_t)f0*nv+i]*(1-u)+gw[(size_t)f1*nv+i]*u;
+     if(g0>0){for(int k=0;k<3;k++){f t=gp[((size_t)f0*nv+i)*3+k]*(1-u)+gp[((size_t)f1*nv+i)*3+k]*u;X[k]+=(t-X[k])*g0;}}
+     f d[3]={X[0]-a[i*3],X[1]-a[i*3+1],X[2]-a[i*3+2]};f l=sqrtf(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]),M=dmax[i]*(1-g0)+.12f*g0;if(l>M)for(int k=0;k<3;k++)X[k]=a[i*3+k]+d[k]*M/l;
+     for(int c=0;c<nc;c++){if(!cm[i*nc+c])continue;f*P=c0+c*3,*Q=c1+c*3;f w[3]={Q[0]-P[0],Q[1]-P[1],Q[2]-P[2]},v[3]={X[0]-P[0],X[1]-P[1],X[2]-P[2]};f t=(w[0]*v[0]+w[1]*v[1]+w[2]*v[2])/(w[0]*w[0]+w[1]*w[1]+w[2]*w[2]+1e-9f);t=t<0?0:t>1?1:t;f r[3]={v[0]-t*w[0],v[1]-t*w[1],v[2]-t*w[2]};f l2=r[0]*r[0]+r[1]*r[1]+r[2]*r[2];if(l2<cr[c]*cr[c]&&l2>1e-10f){f ll=sqrtf(l2),k=(cr[c]-ll)/ll*.6f;for(int m=0;m<3;m++)X[m]+=r[m]*k;}}
+     if(back[i]>-1){f s=(X[0]-b[i*3])*n[i*3]+(X[1]-b[i*3+1])*n[i*3+1]+(X[2]-b[i*3+2])*n[i*3+2]-back[i];if(s<0)for(int k=0;k<3;k++)X[k]-=n[i*3+k]*s;}
+     if(X[2]<.006f){X[2]=.006f;f fr=.5f;X[0]+=(p[i*3]-X[0])*fr;X[1]+=(p[i*3+1]-X[1])*fr;}
+    }}
+  }}
+ free(x);free(p);free(a);free(b);free(n);free(c0);free(c1);free(lam);}
+
+=====FILE cloth.py=====
+import ctypes,numpy as np,sys
+from scipy.spatial import cKDTree
+from scipy.interpolate import CubicSpline
+from gi import normals
+from view import curl
+R=np.load('rig.npz',allow_pickle=True);H=R['H'];PA=[int(p) for p in R['PA']];BN=list(R['BN']);G=np.load('gar.npz');lib=ctypes.CDLL('./libcloth.so')
+fp=lambda a:np.ascontiguousarray(a,np.float32).ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+def smst(a,b,x):t=np.clip((x-a)/(b-a),0,1);return t*t*(3-2*t)
+def poses(Gl,P0):
+    T,n=Gl.shape[:2];P=np.zeros((T,n,3));P[:,0]=P0
+    for i in range(1,n):P[:,i]=P[:,PA[i]]+np.einsum('tij,j->ti',Gl[:,PA[i]],H[i]-H[PA[i]])
+    return P
+def skinT(X,W,Gl,P,nrm=None):
+    """dual-quaternion-free LBS over all frames"""
+    T=len(Gl);out=np.zeros((T,len(X),3),np.float32);on=None if nrm is None else np.zeros_like(out);off=P-np.einsum('tbij,bj->tbi',Gl,H)
+    for t in range(T):
+        M=np.tensordot(W,Gl[t],1);out[t]=np.einsum('vij,vj->vi',M,X)+W@off[t]
+        if nrm is not None:v=np.einsum('vij,vj->vi',M,nrm);on[t]=v/np.linalg.norm(v,axis=1,keepdims=True)
+    return out if nrm is None else (out,on)
+parts=[('jacket','J'),('trousers','T'),('skirt','S'),('tails','K')]
+X=[];F=[];W=[];sl={};o=0
+for n,p in parts:X.append(G[p+'X']);F.append(G[p+'F']+o);W.append(G[p+'W']);sl[n]=slice(o,o+len(X[-1]));o+=len(X[-1])
+X=np.concatenate(X);W=np.concatenate(W);nv=len(X);Fq=np.concatenate(F)
+BX,BF=G['BX'],G['BF'];Bn=normals(BX,BF);wb=lambda ns:sum(W[:,BN.index(k)] for k in ns)
+hd=G['BW'][:,BN.index('head')]>.5;tr=cKDTree(np.where(hd[:,None],BX+9,BX));_,bi=tr.query(X,k=1)
+TN=normals(G['TX'],G['TF']);tnear=cKDTree(G['TX']).query(X)[1]
+arm={s:wb(['uarm'+s,'uatw'+s,'farm'+s,'fatw'+s,'hand'+s]) for s in'LR'}
+def limbt(a,b,c):
+    a,b,c=[H[BN.index(k)] for k in(a,b,c)];f=lambda p,q:np.clip((X-p)@(q-p)/((q-p)@(q-p)),0,1.1);return f(a,b)+f(b,c)
+jk=np.zeros(nv,bool);jk[sl['jacket']]=1;ts=np.zeros(nv,bool);ts[sl['trousers']]=1;sk=np.zeros(nv,bool);sk[sl['skirt']]=1;tl=np.zeros(nv,bool);tl[sl['tails']]=1
+dmax=np.zeros(nv);goal=np.zeros(nv);back=np.full(nv,.004)
+at=np.where(X[:,1]>0,limbt('uarmL','farmL','handL'),limbt('uarmR','farmR','handR'));lt=np.where(X[:,1]>0,limbt('thighL','shinL','footL'),limbt('thighR','shinR','footR'));A=arm['L']+arm['R']
+dmax[jk]=(np.where(A>.5,.008+.045*smst(.1,1.2,at),.010+.028*smst(1.36,1.15,X[:,2])*smst(1.0,1.05,X[:,2])))[jk];goal[jk]=(np.where(A>.5,.030-.028*smst(.1,.9,at),.03-.024*smst(1.4,1.2,X[:,2])))[jk]
+dmax[ts]=(.006+.048*smst(.12,1.3,lt))[ts];goal[ts]=(.03-.028*smst(.15,.9,lt))[ts]
+r=np.repeat(np.arange(13)/12,72);dmax[sk]=.0+.27*r**1.05;goal[sk]=.05*(1-smst(0,.25,r));back[sk]=-9;top=sk.copy();top[sk]=r<.05;dmax[top]=.0005
+q=np.repeat(np.arange(9)/8,2);q=np.r_[q,q];dmax[tl]=.0005+.6*q;goal[tl]=0;back[tl]=-9
+# constraints: edges, both diagonals, and two-away links for bending
+ed={}
+def add(i,j,k):
+    if i!=j:
+        a=(min(i,j),max(i,j))
+        if a not in ed:ed[a]=k
+nb={}
+for f in Fq:
+    for k in range(4):a,b=int(f[k]),int(f[(k+1)%4]);add(a,b,0);nb.setdefault(a,set()).add(b);nb.setdefault(b,set()).add(a)
+    add(int(f[0]),int(f[2]),1);add(int(f[1]),int(f[3]),1)
+for v,s in nb.items():
+    s=list(s)
+    for i in range(len(s)):
+        for j in range(i):
+            u=X[s[i]]-X[v];w=X[s[j]]-X[v]
+            if u@w<-.8*np.linalg.norm(u)*np.linalg.norm(w):add(s[i],s[j],2)
+E=np.array(list(ed),np.int32);kd=np.array(list(ed.values()));rng=np.random.default_rng(3);pm=rng.permutation(len(E));E=np.ascontiguousarray(E[pm]);kd=kd[pm]
+L0=np.linalg.norm(X[E[:,0]]-X[E[:,1]],axis=1);belt=np.isin(E[:,0],np.where(tl)[0])
+st=np.choose(kd,[2e-9,4e-8,1.2e-6]);cp=np.choose(kd,[3e-8,1.2e-7,2.5e-6]);ss=np.isin(E[:,0],np.where(sk)[0]);cp[ss]*=1.6;st[ss&(kd==2)]*=6;cp[ss&(kd==2)]*=6;cp[belt]=st[belt]=1e-9;st[belt&(kd==2)]=2e-8;cp[belt&(kd==2)]=2e-8
+from solve import CAP,CI,PC,HP,HF
+CN=[c[0] for c in CAP];crad=np.array([c[4] for c in CAP])
+def capT(Gl,P):
+    b=[BN.index(c[1]) for c in CAP];f=lambda k:np.stack([P[:,i]+np.einsum('tij,j->ti',Gl[:,i],np.asarray(c[k])-H[i]) for i,c in zip(b,CAP)],1);return f(2),f(3)
+def run(npz,grips,up=1,out=None,sub=14,it=5):
+    """grips: [(owner of cloth, holder, side, t0, t1, rest point, radius)]"""
+    d=np.load(npz);fps=float(d['fps']);GG={c:curl_all(d[c+'G'],c,fps) for c in'TU'};PP={c:poses(GG[c],d[c+'P']) for c in'TU'};cp_={c:capT(GG[c],PP[c]) for c in'TU'};T=len(d['TP']);res={}
+    for c in'TU':
+        o='U' if c=='T' else 'T';Aa=skinT(X,W,GG[c],PP[c]);Bb,Nn=skinT(BX[bi],G['BW'][bi],GG[c],PP[c],Bn[bi])
+        near=np.where(sk&(np.r_[np.zeros(sl['skirt'].start),r,np.zeros(nv-sl['skirt'].stop)]<.5))[0];Bb[:,near]=Aa[:,sl['trousers']][:,tnear[near]];Nn[:,near]=skinT(G['TX'][tnear[near]],G['TW'][tnear[near]],GG[c],PP[c],TN[tnear[near]])[1];back_=back.copy();back_[near]=.008
+        own=[CI[k] for k in('thighL','thighR','pelvis','shinL','shinR')];oth=[i for i,k in enumerate(CN) if k not in('footL','footR')]
+        C0=np.concatenate([cp_[c][0][:,own],cp_[o][0][:,oth]],1);C1=np.concatenate([cp_[c][1][:,own],cp_[o][1][:,oth]],1);cr=np.r_[[.112,.112,.128,.10,.10],crad[oth]+.012];cm=np.zeros((nv,len(cr)),np.uint8);cm[sk|tl,:5]=1;cm[:,5:]=1;cm[dmax<.004]=0
+        ho=[5+oth.index(CI[k]) for k in('handL','handR')]
+        gw=np.zeros((T,nv),np.float32);gp=np.zeros((T,nv,3),np.float32);t=np.arange(T)/fps
+        for (cl,h,s,t0,t1,p,rad) in grips:
+            if cl!=c:continue
+            w0=np.clip(1-np.linalg.norm((X-p),axis=1)/rad,0,1);w0=smst(0,.6,w0)*(jk|sk);on=np.clip((t-t0)/.05+1,0,1)*np.clip((t1-t)/.07+1,0,1);i=BN.index('hand'+s);pc=PP[h][:,i]+np.einsum('tij,j->ti',GG[h][:,i],PC[s]-H[i])
+            for f in range(T):
+                w=w0*on[f]
+                if w.max()<=0:continue
+                m=w>gw[f];q=Aa[f]-(Aa[f]*w0[:,None]).sum(0)/w0.sum();gw[f][m]=w[m];gp[f][m]=(pc[f]+q*.42)[m]
+        buf=np.zeros((T,nv,3),np.float32)
+        lib.sim(nv,T,sub,it,ctypes.c_float(fps),fp(Aa),fp(Bb),fp(Nn),fp(dmax),fp(goal),fp(back_),len(E),E.ctypes.data_as(ctypes.POINTER(ctypes.c_int)),fp(L0),fp(cp),fp(st),len(cr),fp(C0),fp(C1),fp(cr),cm.ctypes.data_as(ctypes.POINTER(ctypes.c_ubyte)),fp(gw),fp(gp),ctypes.c_float(9.8),ctypes.c_float(.985),buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
+        for n,_ in parts:res[c+n]=buf[:,sl[n]]
+        # lapels ride on the cloth under them
+        JX=G['JX'];tj=cKDTree(JX)
+        for n,p in(('lapL','L'),('lapR','R')):
+            dd,ii=tj.query(G[p+'X'],k=6);w=1/(dd+.006);w/=w.sum(1,keepdims=True);sa=skinT(G[p+'X'],G[p+'W'],GG[c],PP[c]);dj=res[c+'jacket']-Aa[:,sl['jacket']];res[c+n]=(sa+np.einsum('vk,tvkj->tvj',w,dj[:,ii])).astype(np.float32)
+        res[c+'belt']=skinT(G['EX'],G['EW'],GG[c],PP[c]);res[c+'body']=skinT(G['VX'],G['VW'],GG[c],PP[c])
+    if out:np.savez(out,**res)
+    return res
+FIST={}
+def curl_all(Gl,c,fps):
+    k=FIST.get(c,lambda t:(1,1));return np.stack([curl(g,0,k(i/fps)) for i,g in enumerate(Gl)])
+
+=====FILE contact.py=====
+# close-ups of the moment of contact, several throws on one sheet
+import asyncio,sys,importlib,numpy as np,cloth
+from view import *
+jobs=[]
+for name,ts,cams in eval(sys.argv[1]):
+    importlib.import_module(name);FF=dict(cloth.FIST);d=np.load(name+'.npz');cl=dict(np.load(name+'_cl.npz'))
+    for t in ts:
+        i=int(round(t*float(d['fps'])));jobs.append((frame(curl(d['TG'][i],0,FF['T'](t)),d['TP'][i],curl(d['UG'][i],0,FF['U'](t)),d['UP'][i],cl,i),cams,f'{name} {t:.2f}'))
+asyncio.run(run(jobs,'contact.jpg',*(eval(sys.argv[2]) if len(sys.argv)>2 else (400,380,5))))
+
+=====FILE export.py=====
+import sys,json,base64,numpy as np
+from cloth import *
+from view import tri
+from scipy.spatial.transform import Rotation as Ro
+b=lambda a:base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+CL=[('jacket','J','gi'),('trousers','T','gi'),('skirt','S','gi'),('lapR','R','gi'),('lapL','L','gi'),('tails','K','belt')];RG=[('body','V','skin'),('belt','E','belt')]
+def top4(W):
+    i=np.argsort(-W,1)[:,:4];w=np.take_along_axis(W,i,1);w/=w.sum(1,keepdims=True);q=np.round(w*255).astype(int);q[:,0]+=255-q.sum(1);return i.astype(np.uint8),q.astype(np.uint8)
+def pack(p):X=G[p+'X'];i,w=top4(G[p+'W']);return dict(n=len(X),x=b(np.round(X*1.8e4).astype(np.int16)),i=b(i),w=b(w),f=b(tri(G[p+'F']).astype(np.uint16)))
+def full(p):i,w=top4(G[p+'W']);W4=np.zeros((len(i),len(BN)));np.put_along_axis(W4,i.astype(int),w/255.,1);return G[p+'X'],W4
+def body():json.dump(dict(bones=BN,par=PA,head=np.round(H,5).tolist(),parts=[dict(name=n,kind=k,**pack(p)) for n,p,k in CL+RG],ncloth=len(CL)),open('../app/fig-body.json','w'))
+def clip(name,K=20,meta={}):
+    d=np.load(name+'.npz');cl=np.load(name+'_cl.npz');fps=float(d['fps']);T=len(d['TP']);o=dict(fps=fps,n=T,**meta)
+    for c in'TU':
+        g=curl_all(d[c+'G'],c,fps);P=poses(g,d[c+'P']);loc=np.zeros((T,len(BN),4))
+        for i in range(len(BN)):
+            R_=g[:,i] if PA[i]<0 else np.einsum('tji,tjk->tik',g[:,PA[i]],g[:,i]);q=Ro.from_matrix(R_).as_quat()
+            for t in range(1,T):
+                if q[t]@q[t-1]<0:q[t]*=-1
+            loc[:,i]=q
+        off=P-np.einsum('tbij,bj->tbi',g,H);D=[]
+        for n,p,_ in CL:
+            X_,W_=full(p);r=np.zeros((T,len(X_),3))
+            for t in range(T):
+                M=np.tensordot(W_,g[t],1);r[t]=np.einsum('vij,vj->vi',np.linalg.inv(M),cl[c+n][t]-W_@off[t])-X_
+            D.append(r)
+        D=np.concatenate(D,1).reshape(T,-1);mu=D.mean(0);U,S,Vt=np.linalg.svd(D-mu,full_matrices=False);co=U[:,:K]*S[:K];ba=Vt[:K];ba=np.r_[mu[None],ba];co=np.c_[np.ones(T),co];sc=np.abs(ba).max(1);bq=np.round(ba/sc[:,None]*32767).astype(np.int16) if K>30 else np.round(ba/sc[:,None]*127).astype(np.int8)
+        # mean needs more depth than the small modes
+        rec=(co*sc)@(bq/127.);e=np.linalg.norm((rec-D).reshape(T,-1,3),axis=2);print(c,'cloth error mm: mean',round(e.mean()*1e3,2),'99%',round(np.quantile(e,.99)*1e3,2),'max',round(e.max()*1e3,1))
+        o[c]=dict(q=b(np.round(loc*32767).astype(np.int16)),p=b(np.float32(d[c+'P'])),k=K+1,co=b(np.float32(co*sc/127.)),ba=b(bq))
+    s=json.dumps(o);open(f'../app/clip-{meta.get("id",name)}.json','w').write(s);print(name,len(s)//1024,'KB')
+if __name__=='__main__':
+    import importlib;name,id=sys.argv[1:3];importlib.import_module(name)  # sets the finger timing
+    clip(name,28,{'id':id})   # body() only when the figure itself changes
+
+=====FILE garment.py=====
+from gi import *
+from scipy.spatial import cKDTree
+def smst(a,b,x):t=np.clip((x-a)/(b-a),0,1);return t*t*(3-2*t)
+def arm_t(X,s):
+    a,e,w=j('uarm'+s),j('farm'+s),j('hand'+s);t1,p1=seg_proj(X,a,e);t2,p2=seg_proj(X,e,w);k=smst(-.08,.08,(X-e)@un(w-a))[:,None]
+    return np.clip(t1,0,1)+np.clip(t2,0,1.2),p1*(1-k)+p2*k
+def un(a):return a/np.linalg.norm(a)
+BX,BF,BW=body_mesh();BA=adj(BF,len(BX));BNo=normals(BX,BF)
+def fit():
+    """loosen the tights into a gi: straight wide sleeves, wide trouser legs, a flat-fronted body"""
+    X,F,W_=tights();A=adj(F,len(X));N=normals(X,F);wa=lambda ns:sum(W_[:,BN.index(n)] for n in ns)
+    X0=X.copy();arm={s:wa(['uarm'+s,'uatw'+s,'farm'+s,'fatw'+s,'hand'+s]) for s in'LR'};leg={s:wa(['thigh'+s,'thtw'+s,'shin'+s,'foot'+s,'toes'+s]) for s in'LR'}
+    X=X+N*.014
+    tor=(arm['L']+arm['R']<.5)&(X[:,2]>.8);X=smooth(X,A,tor,26,.5);X+=normals(X,F)*.012*tor[:,None];zz=X[:,2];bl=smst(.985,1.05,zz)*(1-smst(1.22,1.36,zz))*tor;X[:,1]*=1+.12*bl;X[:,0]+=(X[:,0]-.03)*.13*bl
+    for s in'LR':
+        t,c=arm_t(X0,s);r=X-c;rl=np.linalg.norm(r,axis=1,keepdims=True);R=np.interp(t,[0,.35,1,1.5,2],[.078,.074,.071,.071,.073]);k=(smst(.12,.5,t)*smst(.35,.8,arm[s]))[:,None];X=X*(1-k)+(c+r/np.maximum(rl,1e-6)*np.maximum(R[:,None],rl+.004))*k
+        th,kn,an=j('thigh'+s),j('shin'+s),j('foot'+s);t1,p1=seg_proj(X0,th,kn);t2,p2=seg_proj(X0,kn,an);kk=smst(-.1,.1,(X0-kn)@un(an-th))[:,None];c=p1*(1-kk)+p2*kk;c=c+np.array([-.012,0,0])*smst(.0,.5,t2)[:,None];t=np.clip(t1,0,1)+np.clip(t2,0,1.2)
+        r=X-c;r-=((r@un(an-th))[:,None]*un(an-th));z=(X-c)@un(an-th);rl=np.linalg.norm(r,axis=1,keepdims=True);R=np.interp(t,[0,.4,.8,1,1.4,2],[.11,.108,.098,.092,.092,.098]);k=(smst(.30,.62,t)*(leg[s]>.6))[:,None]
+        X=X*(1-k)+(c+z[:,None]*un(an-th)+r/np.maximum(rl,1e-6)*np.maximum(R[:,None],rl+.004))*k
+    X=smooth(X,A,np.ones(len(X),bool),3,.4);return X0,X,F,W_
+X0,GX,GF,GW=fit()
+fc=lambda X,F:X[F].mean(1)
+def region():
+    c=fc(X0,GF);w=GW[GF].mean(1);armw=lambda s:sum(w[:,BN.index(n+s)] for n in('uarm','uatw','farm','fatw','hand'));ta={s:arm_t(c,s)[0] for s in'LR'};isarm=(armw('L')+armw('R'))>.5;tt=np.where(c[:,1]>0,ta['L'],ta['R'])
+    jac=(isarm&(tt<1.80))|(~isarm&(c[:,2]>.965)&(c[:,2]<1.52));tro=(~isarm)&(c[:,2]<1.02)&(c[:,2]>.115);return jac,tro
+jac,tro=region()
+def part(mask,n=1):
+    X,F,W_,_=compact(GX,GF[mask],GW)
+    for _ in range(n):X,F,W_=subdiv(X,F,W_)
+    return X,F,W_
+JX,JF,JW=part(jac);TX,TF,TW=part(tro)
+# lapels: the wearer's left goes over the right, from behind the neck down to the opposite hip
+tree=None
+def on_jacket(p,d,X=None):
+    """push a point out to the jacket along the direction d"""
+    n=normals(JX,JF);v=JX-p;t=v@d;q=np.linalg.norm(v-t[:,None]*d,axis=1);k=np.exp(-(q/.022)**2)*(t>-.0);return p+d*((k*t).sum()/k.sum())
+def lapel(sgn,lift):
+    ctl=[(-.075,0,1.492),(-.045,.052*sgn,1.497),(.012,.074*sgn,1.482),(.055,.070*sgn,1.44),(.09,.052*sgn,1.37),(.10,.026*sgn,1.28),(.10,-.004*sgn,1.19),(.10,-.034*sgn,1.10),(.10,-.062*sgn,1.02),(.10,-.075*sgn,.985)]
+    from scipy.interpolate import CubicSpline
+    C=np.array(ctl);s=np.r_[0,np.cumsum(np.linalg.norm(np.diff(C,axis=0),axis=1))];Cc=CubicSpline(s,C)(np.linspace(0,s[-1],46))
+    out=[]
+    for i,p in enumerate(Cc):
+        if p[2]<1.455 and p[0]>.0:
+            ax=np.array([.0,0,p[2]]);d=np.array([1.,p[1]*2.2,0]);d/=np.linalg.norm(d);o=np.array([0,p[1]-d[1]/d[0]*0,p[2]]);q=on_jacket(np.array([.0,p[1]*.4,p[2]]),un(np.array([p[0]+.05,p[1]*.9,0])));k=smst(1.455,1.41,p[2]);p=p*(1-k)+q*k
+        out.append(p)
+    out=np.array(out)
+    for _ in range(6):out[1:-1]=.5*out[1:-1]+.25*(out[:-2]+out[2:])
+    T=np.gradient(out,axis=0);T/=np.linalg.norm(T,axis=1,keepdims=True);cen=np.c_[np.zeros(len(out)),np.zeros(len(out)),out[:,2]];Nn=out-cen;Nn[:,2]=0;up=np.array([0,0,1.]);Nn/=np.linalg.norm(Nn,axis=1,keepdims=True)
+    nk=smst(1.44,1.485,out[:,2])[:,None];Nn=Nn*(1-.25*nk)+up*.25*nk;Nn-=T*(Nn*T).sum(1,keepdims=True);Nn/=np.linalg.norm(Nn,axis=1,keepdims=True);B=np.cross(T,Nn)
+    w=np.interp(np.arange(len(out)),[0,8,14,45],[.021,.021,.024,.024]);prof=[(-1,-.003),(-1,.0045),(-.5,.0075),(.5,.0075),(1,.0045),(1,-.003)];X=[]
+    for i in range(len(out)):
+        for a,b in prof:X.append(out[i]+B[i]*a*w[i]+Nn[i]*(b+.002+(lift-.002)*float(smst(1.40,1.28,out[i][2]))))
+    n=len(prof);F=[[i*n+k,i*n+(k+1),(i+1)*n+(k+1),(i+1)*n+k] for i in range(len(out)-1) for k in range(n-1)];F=np.array(F)
+    if (np.cross(B[5],Nn[5])@T[5])<0 or True:
+        X=np.array(X);nn=normals(X,F);c=X[F].mean(1)
+        if (nn[len(prof)*20+2]@Nn[20])<0:F=F[:,::-1]
+    return X,F,out
+for M_ in(JW,TW):
+    pass
+LL=lapel(1,.0085);LR_=lapel(-1,.002)
+# belt line and V opening
+def cut_v():
+    c=fc(JX,JF);z=c[:,2]
+    def yat(o):k=o[:,0]>0.0;idx=np.argsort(o[k][:,2]);return np.interp(z,o[k][idx][:,2],o[k][idx][:,1])
+    yl=yat(LL[2]);yr=yat(LR_[2]);v=(c[:,0]>.0)&(z>1.19)&(c[:,1]<yl-.007)&(c[:,1]>yr+.007);top=(z>1.482)&(np.hypot(c[:,0]-.0,c[:,1])<.066);return v|top
+def waist(X,W_):
+    k=(np.exp(-((X[:,2]-1.0)/.045)**2)*(np.abs(X[:,1])<.23))[:,None];b=np.zeros((1,W_.shape[1]));b[0,0]=.55;b[0,1]=.45;return W_*(1-k)+b*k
+JW=waist(JX,JW);TW=waist(TX,TW);keep=~cut_v();JX,JF,JW,_=compact(JX,JF[keep],JW)
+def wfrom(X,src=None,sw=None,k=4):
+    src=JX if src is None else src;sw=JW if sw is None else sw;d,i=cKDTree(src).query(X,k=k);w=1/(d+.004);w/=w.sum(1,keepdims=True);return (sw[i]*w[...,None]).sum(1)
+ALL=np.r_[JX,TX];AC=np.array([.036,0.])
+def rad(a,z,X=None,dz=.02):
+    X=ALL if X is None else X;q=X[np.abs(X[:,2]-z)<dz];q=q[np.abs(q[:,1])<.23];v=q[:,:2]-AC;an=np.arctan2(v[:,1],v[:,0]);d=np.abs((an-a+np.pi)%(2*np.pi)-np.pi);k=d<.16;return np.linalg.norm(v[k],axis=1).max() if k.any() else 0
+def ring(z,n=72,X=None):
+    r_=np.array([rad(2*np.pi*i/n,z,X) for i in range(n)]);
+    for _ in range(4):r_=.5*r_+.25*(np.roll(r_,1)+np.roll(r_,-1))
+    return r_
+# skirt of the jacket below the belt: one wrap-around sheet, left front over right front, with side vents
+def skirt():
+    na,nr=72,13;X=[];th=np.linspace(-.46,2*np.pi+.46,na);z0,z1=1.004,.735;ang=2*np.pi*np.arange(72)/72;prev=None
+    for r in range(nr):
+        t=r/(nr-1);z=z0+(z1-z0)*t;R_=ring(z)+.013+.012*smst(0,.5,t);R_=(np.maximum(ring(1.0),ring(1.012))+.003)*(1-smst(.0,.16,t))+R_*smst(.0,.16,t)
+        # legs part below the crotch: span the gap
+        px=np.c_[np.cos(ang),np.sin(ang)]*R_[:,None];R_=np.maximum(R_,1/np.sqrt((np.cos(ang)/(R_[np.r_[0:6,30:42,66:72]].max()))**2+(np.sin(ang)/(R_[14:22].max()))**2)*.97)
+        if prev is not None:R_=np.maximum(R_,prev+.0012)
+        prev=R_
+        for a in th:
+            q=np.interp(a%(2*np.pi),np.r_[ang,2*np.pi],np.r_[R_,R_[0]]);f=min(abs(a),abs(2*np.pi-a));ov=.0065*(1 if a>np.pi else -.2)*np.exp(-(f/.55)**4);X.append([AC[0]+(q+ov)*np.cos(a),(q+ov)*np.sin(a),z-.012*np.cos(a)*(1-t)])
+    F=np.array([[r*na+i,(r+1)*na+i,(r+1)*na+i+1,r*na+i+1] for r in range(nr-1) for i in range(na-1)]);X=np.array(X);n=normals(X,F)
+    if (n[na//2]@np.array([-1,0,0]))<0:F=F[:,::-1]
+    # weights: pelvis at the top, partly the thighs lower down
+    W_=np.zeros((len(X),len(BN)));t=np.repeat(np.arange(nr)/(nr-1),na);sd=smst(-.06,.06,X[:,1]);k=.55*smst(.1,1,t);tb=1-smst(0,.3,t);W_[:,0]=(1-k)*(1-.45*tb);W_[:,1]=(1-k)*.45*tb;W_[:,BN.index('thighL')]=k*sd;W_[:,BN.index('thighR')]=k*(1-sd);return X,F,W_
+
+def belt():
+    na=56;prof=[(-.021,.0),(-.021,.005),(-.008,.0075),(.008,.0075),(.021,.005),(.021,.0)];X=[];c=np.array([AC[0],0,1.0]);RB=np.maximum(ring(1.0),ring(1.012))
+    for i in range(na):
+        a=2*np.pi*i/na;rr=RB[int(round(i*72/na))%72]+.009;rr+=.004;e=np.array([np.cos(a)*rr,np.sin(a)*rr,0]);n=np.array([np.cos(a),np.sin(a),0.])
+        for z,o in prof:X.append(c+e+n*(o+.004)+np.array([0,0,z-.012*np.cos(a)]))
+    m=len(prof);F=np.array([[i*m+k,((i+1)%na)*m+k,((i+1)%na)*m+k+1,i*m+k+1] for i in range(na) for k in range(m-1)]);X=np.array(X);n=normals(X,F)
+    if n[2]@np.array([1,0,0])<0:F=F[:,::-1]
+    # knot
+    kn=[];kf=[]
+    from itertools import product
+    def box(c,h,R=np.eye(3)):
+        b=len(X)+len(kn);P_=np.array(list(product([-1,1],repeat=3)))*.5;
+        for p in P_:kn.append(c+R@(p*h*2))
+        for f in([0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]):kf.append([b+q for q in f])
+    fx=AC[0]+RB[0]+.020;box(np.array([fx,0,.988]),np.array([.013,.022,.020]))
+    X=np.r_[X,np.array(kn)];F=np.r_[F,np.array(kf)];W_=np.zeros((len(X),len(BN)));W_[:,0]=.55;W_[:,1]=.45;return X,F,W_
+SX,SF,SWt=skirt();EX,EF,EW=belt()
+def tails():
+    Xs=[];Fs=[]
+    for s in(1,-1):
+        n=9;b=len(Xs)*0+sum(len(x) for x in Xs);X=[]
+        for i in range(n):
+            t=i/(n-1);c=np.array([AC[0]+ring(1.0)[0]+.026+.014*np.sin(t*2.5),s*(.018+.075*t),.985-.27*t]);d=un(np.array([0,.27,.075*s]));X+= [c-d*.0195,c+d*.0195]
+        X=np.array(X);Fs.append(np.array([[2*i,2*i+1,2*i+3,2*i+2] for i in range(n-1)])+b);Xs.append(X)
+    X=np.concatenate(Xs);W_=np.zeros((len(X),len(BN)));W_[:,0]=1;return X,np.concatenate(Fs),W_
+KX,KF,KW=tails()
+if __name__=='__main__':
+    for n,x,f in(('jacket',JX,JF),('trousers',TX,TF),('lapelL',LL[0],LL[1]),('skirt',SX,SF),('belt',EX,EF),('tails',KX,KF),('body',BX,BF)):print(n,len(x),len(f))
+    # drop the skin that the gi always covers
+    c=fc(BX,BF);w=BW[BF].mean(1);ar=sum(w[:,BN.index(n+s)] for s in'LR' for n in('uarm','uatw','farm','fatw'));ta=np.where(c[:,1]>0,arm_t(c,'L')[0],arm_t(c,'R')[0]);chestV=(c[:,0]>.0)&(np.abs(c[:,1])<.10)&(c[:,2]>1.15)
+    hn=sum(w[:,i] for i,n in enumerate(BN) if n[:4]=='hand' or (n[0]=='f' and n[1].isdigit()));hide=((ar>.5)&(ta<1.42))|((ar<=.5)&(hn<.3)&(c[:,2]>.27)&(c[:,2]<1.455)&~chestV)
+    VX,VF,VW,_=compact(BX,BF[~hide],BW);print('visible skin',len(VX),len(VF));d=dict(VX=VX,VF=VF,VW=VW,BX=BX,BF=BF,BW=BW,JX=JX,JF=JF,JW=JW,TX=TX,TF=TF,TW=TW,LX=LL[0],LF=LL[1],LW=wfrom(LL[0]),RX=LR_[0],RF=LR_[1],RW=wfrom(LR_[0]),SX=SX,SF=SF,SW=SWt,EX=EX,EF=EF,EW=EW,KX=KX,KF=KF,KW=KW);np.savez('gar.npz',**d)
+
+=====FILE gi.py=====
+# mannequin body + judogi, built on the MakeHuman body and its clothing helper mesh, all in the rest pose
+import numpy as np,scipy.sparse as sp
+from rig import *
+def quads(name):return np.array([f if len(f)==4 else f+[f[-1]] for f in G[name]])
+def adj(F,n):
+    i=F[:,[0,1,2,3]].ravel();j=F[:,[1,2,3,0]].ravel();k=i!=j;A=sp.coo_matrix((np.ones(k.sum()*2),(np.r_[i[k],j[k]],np.r_[j[k],i[k]])),(n,n)).tocsr();A.data[:]=1;return A
+def smooth(X,A,mask,it,l=.5):
+    d=np.maximum(np.asarray(A.sum(1)).ravel(),1)[:,None];X=X.copy()
+    for _ in range(it):X[mask]+=l*((A@X)/d-X)[mask]
+    return X
+def normals(X,F):
+    n=np.cross(X[F[:,2]]-X[F[:,0]],X[F[:,3]]-X[F[:,1]]);o=np.zeros_like(X)
+    for k in range(4):np.add.at(o,F[:,k],n)
+    return o/np.maximum(np.linalg.norm(o,axis=1,keepdims=True),1e-9)
+def compact(X,F,W_):u,i=np.unique(F,return_inverse=True);return X[u],i.reshape(F.shape),W_[u],u
+def subdiv(X,F,W_,uv=None):
+    """one Catmull-Clark step; weights go along linearly"""
+    n=len(X);fp=X[F].mean(1);fw=W_[F].mean(1);E={};fe=np.zeros((len(F),4),int);ef=[]
+    for i,f in enumerate(F):
+        for k in range(4):
+            a,b=int(f[k]),int(f[(k+1)%4]);key=(min(a,b),max(a,b))
+            if key not in E:E[key]=len(E);ef.append([])
+            ef[E[key]].append(i);fe[i,k]=E[key]
+    e=np.array(list(E));m=len(F);bd=np.array([len(x)==1 for x in ef]);mid=X[e].mean(1);ep=mid.copy()
+    for k,x in enumerate(ef):
+        if len(x)==2:ep[k]=(mid[k]*2+fp[x[0]]+fp[x[1]])/4
+    val=np.zeros(n);Fa=np.zeros_like(X);Ra=np.zeros_like(X)
+    for k in range(4):np.add.at(Fa,F[:,k],fp);np.add.at(val,F[:,k],1)
+    ne=np.zeros(n);np.add.at(ne,e[:,0],1);np.add.at(ne,e[:,1],1);np.add.at(Ra,e[:,0],mid);np.add.at(Ra,e[:,1],mid)
+    N=np.maximum(val,1)[:,None];Q=Fa/N;Rr=Ra/np.maximum(ne,1)[:,None];Xn=(Q+2*Rr+(N-3)*X)/N
+    isb=np.zeros(n,bool);isb[e[bd].ravel()]=1;S=np.zeros_like(X);np.add.at(S,e[bd][:,0],X[e[bd][:,1]]);np.add.at(S,e[bd][:,1],X[e[bd][:,0]]);Xn[isb]=X[isb]*.75+S[isb]*.125
+    X2=np.r_[Xn,ep,fp];W2=np.r_[W_,W_[e].mean(1),fw];ne_=len(e);T=[]
+    for i,f in enumerate(F):
+        for k in range(4):T.append([f[k],n+fe[i,k],n+ne_+i,n+fe[i,(k-1)%4]])
+    return X2,np.array(T),W2
+j=lambda n:H[BN.index(n)]
+def seg_proj(X,a,b):d=b-a;t=((X-a)@d)/(d@d);return t,a+np.clip(t,-.2,1.3)[:,None]*d
+def body_mesh():
+    F=quads('body');X,F,W_,u=compact(P,F,SW);A=adj(F,len(X));
+    # plain mannequin head: keep the neck, put a smooth ovoid with a faint face on top
+    ih=BN.index('head');cc=X[F].mean(1);k=(cc[:,2]<1.478)|(np.abs(cc[:,1])>.13);X,F,W_,_=compact(X,F[k],W_)
+    # neck: a plain tapered tube from the shoulders up into the head
+    nn_,nr_=32,12;nx=[];nwt=[];ic,inn=BN.index('chest'),BN.index('neck')
+    for r_ in range(nr_):
+        t=r_/(nr_-1);z=1.435+.165*t;c_=np.array([.012+.036*t**1.2,0]);ra=.062*(1-t)**1.5+.053*(1-(1-t)**1.5);rb=.094*(1-min(1,t*2.2))**2+.054*(1-(1-min(1,t*2.2))**2)
+        for u_ in range(nn_):
+            a_=2*np.pi*u_/nn_;nx.append([c_[0]+ra*np.cos(a_)*(1.05 if np.cos(a_)>0 else 1.1),rb*np.sin(a_),z]);w_=np.zeros(W_.shape[1]);kc=np.clip(1-t/.45,0,1);kh=np.clip((t-.62)/.38,0,1);w_[ic]=kc;w_[ih]=kh*(1-kc);w_[inn]=1-w_[ic]-w_[ih];nwt.append(w_)
+    nf_=np.array([[r_*nn_+u_,r_*nn_+(u_+1)%nn_,(r_+1)*nn_+(u_+1)%nn_,(r_+1)*nn_+u_] for r_ in range(nr_-1) for u_ in range(nn_)]);F=np.r_[F,nf_+len(X)];X=np.r_[X,np.array(nx)];W_=np.r_[W_,np.array(nwt)]
+    nu,nv=36,26;hx=[];
+    for v_ in range(nv+1):
+        ph=np.pi*v_/nv
+        for u_ in range(nu):
+            a=2*np.pi*u_/nu;d=np.array([np.sin(ph)*np.cos(a),np.sin(ph)*np.sin(a),np.cos(ph)]);z=d[2];jaw=np.clip(-z,0,1)
+            rx=.098*(1-.10*jaw) if d[0]>0 else .100*(1-.34*jaw**1.3);ry=.078*(1-.26*jaw**1.2);rz=.108 if z>0 else .122
+            p=np.array([d[0]*rx,d[1]*ry,z*rz]);
+            if d[0]>0:fc_=np.exp(-(d[1]/.30)**2);p[0]+=.012*fc_*np.exp(-((z+.12)/.16)**2)-.006*fc_*np.exp(-((z-.16)/.12)**2)-.005*fc_*np.exp(-((z+.42)/.10)**2)+.007*fc_*np.exp(-((z+.72)/.16)**2)
+            hx.append(p+np.array([.052+.02*jaw,0,1.638]))
+    hx=np.array(hx);hf=np.array([[v_*nu+u_,(v_+1)*nu+u_,(v_+1)*nu+(u_+1)%nu,v_*nu+(u_+1)%nu] for v_ in range(nv) for u_ in range(nu)]);hw=np.zeros((len(hx),W_.shape[1]));hw[:,ih]=1
+    F=np.r_[F,hf+len(X)];X=np.r_[X,hx];W_=np.r_[W_,hw]
+    return X,F,W_
+def tights():
+    F=quads('helper-tights');X,F,W_,u=compact(P,F,SW);return X,F,W_
+if __name__=='__main__':
+    X,F,W_=tights();print(X.shape,F.shape,(W_.sum(1)>.99).mean(),X.min(0).round(2),X.max(0).round(2))
+    X,F,W_=body_mesh();print(X.shape,F.shape)
+
+=====FILE haraigoshi.py=====
+from solve import *
+m=Move(3.0);s0=.3;K=lambda k:[(a+s0,b) for a,b in k]
+Y=ypr
+m.root('T',K([(0,(-.47,0,.915)),(.15,(-.40,-.01,.90)),(.3,(-.29,0,.885)),(.45,(-.20,-.005,.875)),(.58,(-.10,-.02,.86)),(.7,(.0,-.03,.85)),(.8,(.06,-.035,.85)),(.9,(.10,-.04,.88)),(1.0,(.14,-.045,.91)),(1.15,(.17,-.05,.925)),(1.5,(.18,-.05,.92)),(2.0,(.16,-.03,.91)),(2.7,(.14,-.01,.91))]),
+ K([(0,Y(0,3)),(.18,Y(10,4)),(.33,Y(36,3)),(.45,Y(66,2)),(.56,Y(100,3)),(.68,Y(136,8)),(.78,Y(156,16)),(.88,Y(166,28,-5)),(1.0,Y(172,42,-9)),(1.12,Y(176,54,-13)),(1.25,Y(179,61,-15)),(1.5,Y(181,62,-14)),(1.7,Y(182,48,-7)),(1.95,Y(182,30,0)),(2.6,Y(182,22,0))]))
+m.ori('T','chest',K([(0,Y(0,4)),(.18,Y(8,5)),(.33,Y(30,3)),(.45,Y(56,2)),(.56,Y(92,4)),(.68,Y(134,12)),(.78,Y(160,24)),(.88,Y(174,38)),(1.0,Y(182,50)),(1.12,Y(188,59)),(1.25,Y(191,64)),(1.5,Y(190,62)),(1.7,Y(187,54)),(1.95,Y(184,44)),(2.6,Y(184,40))]),5)
+m.ori('T','head',K([(0,Y(0,6)),(.33,Y(40,2)),(.45,Y(85,1)),(.6,Y(135,6)),(.78,Y(180,20)),(.92,Y(196,34)),(1.12,Y(202,50)),(1.5,Y(196,66)),(2.6,Y(182,56))]),3)
+m.root('U',K([(0,(.42,0,.92)),(.45,(.40,0,.93)),(.6,(.37,.005,.945)),(.75,(.33,.015,.965)),(.85,(.29,.03,.99)),(.95,(.25,.07,1.02)),(1.05,(.215,.16,1.06)),(1.15,(.18,.28,1.07)),(1.25,(.14,.38,1.0)),(1.35,(.085,.44,.85)),(1.45,(.01,.48,.61)),(1.55,(-.08,.52,.36)),(1.65,(-.16,.59,.19)),(1.78,(-.22,.65,.142)),(2.1,(-.25,.67,.135))]),
+ K([(0,uf((0,0,1),(-1,0,0))),(.45,uf((-.05,0,1),(-1,0,0))),(.62,uf((-.12,0,.99),(-1,0,0))),(.75,uf((-.22,0,.97),(-1,0,0))),(.85,uf((-.37,-.02,.93),(-1,.0,0))),(.95,uf((-.57,-.07,.81),(-.9,.0,-.4))),(1.05,uf((-.78,-.17,.58),(-.65,.0,-.8))),(1.15,uf((-.92,-.32,.18),(-.2,-.1,-1))),(1.25,uf((-.82,-.45,-.32),(.35,-.05,-.9))),(1.35,uf((-.48,-.56,-.68),(.8,-.2,-.5))),(1.45,uf((-.02,-.68,-.73),(.75,-.45,.4))),(1.55,uf((.30,-.84,-.44),(.3,-.3,.9))),(1.65,uf((.41,-.90,-.08),(-.2,-.15,.97))),(1.8,uf((.44,-.89,.12),(-.5,-.15,.8))),(2.1,uf((.44,-.88,.17),(-.68,-.25,.62)))]))
+m.ori('U','chest',K([(0,uf((0,0,1),(-1,0,0))),(.45,uf((-.07,0,1),(-1,0,0))),(.62,uf((-.17,0,.98),(-1,0,0))),(.75,uf((-.32,-.01,.95),(-1,0,0))),(.85,uf((-.52,-.05,.85),(-1,.0,-.2))),(.95,uf((-.72,-.12,.67),(-.8,.0,-.6))),(1.05,uf((-.90,-.24,.34),(-.45,.0,-.9))),(1.15,uf((-.93,-.36,-.08),(.0,-.1,-1))),(1.25,uf((-.74,-.50,-.46),(.5,-.05,-.85))),(1.35,uf((-.36,-.62,-.70),(.85,-.25,-.35))),(1.45,uf((.08,-.74,-.66),(.6,-.4,.55))),(1.55,uf((.34,-.88,-.30),(.1,-.25,.95))),(1.65,uf((.42,-.90,.08),(-.3,-.05,.95))),(2.1,uf((.42,-.84,.32),(-.7,-.1,.62)))]),3)
+m.ori('U','head',K([(0,uf((0,0,1),(-1,0,0))),(.75,uf((-.2,0,.98),(-1,.1,0))),(.95,uf((-.55,.05,.83),(-.9,.3,-.1))),(1.15,uf((-.9,-.2,.38),(-.4,.2,-.8))),(1.35,uf((-.55,-.6,-.35),(.3,-.5,.3))),(1.55,uf((.15,-.8,.4),(-.6,.2,.8))),(2.1,uf((.32,-.68,.65),(-.85,.0,.4)))]),1.5)
+# footwork: right foot to the front of Uke's right foot, the left circles behind it and becomes the post, the right leg sweeps
+m.plant('T','R',0,s0+.03,(-.36,-.12,0),[(0,-8)],[(0,0),(s0+.03,.04)])
+m.track('T','footR',K([(.09,(-.30,-.07,.13)),(.16,(-.12,-.01,.13))]),30)
+m.plant('T','R',s0+.24,s0+.70,(.09,.055,0),[(s0+.24,34),(s0+.42,64),(s0+.58,112),(s0+.70,142)],[(s0+.24,.03),(s0+.32,.01),(s0+.54,.015),(s0+.70,.09)])
+m.plant('T','L',0,s0+.44,(-.40,.14,0),[(0,12),(s0+.44,48)],[(0,0),(s0+.2,0),(s0+.44,.11)])
+m.track('T','footL',K([(.52,(-.42,-.02,.17)),(.60,(-.20,-.19,.20)),(.68,(.08,-.22,.15))]),30)
+m.plant('T','L',s0+.77,3.1,(.09,-.115,0),[(s0+.77,164),(s0+1.1,180)],[(s0+.77,.05),(s0+.88,.0)])
+m.track('T','footR',K([(.78,(.20,.20,.14)),(.86,(.40,.35,.14)),(.93,(.54,.40,.20)),(1.01,(.72,.40,.44)),(1.10,(.89,.37,.74)),(1.2,(.99,.30,.93)),(1.32,(1.02,.24,.98)),(1.5,(1.00,.20,.90)),(1.64,(.80,.19,.56)),(1.78,(.55,.17,.24)),(1.88,(.44,.14,.14))]),110)
+m.plant('T','R',s0+1.96,3.1,(.27,.10,0),[(0,174)])
+m.plant('U','L',0,s0+.98,(.31,-.13,0),[(0,180)],[(s0+.5,0),(s0+.75,.05),(s0+.98,.15)]);m.plant('U','R',0,s0+.92,(.34,.13,0),[(0,176)],[(s0+.5,0),(s0+.72,.06),(s0+.92,.15)])
+m.track('U','footR',K([(1.0,(.64,.12,.28)),(1.08,(.84,.17,.60)),(1.17,(.95,.25,.98)),(1.26,(.80,.36,1.42)),(1.36,(.32,.46,1.66)),(1.46,(-.24,.60,1.38)),(1.56,(-.68,.82,.80)),(1.66,(-.92,.90,.34)),(1.78,(-.98,.84,.09)),(2.2,(-.94,.80,.08)),(2.7,(-.93,.79,.08))]),38)
+m.track('U','footL',K([(1.05,(.58,-.12,.24)),(1.13,(.82,-.04,.48)),(1.22,(.97,.10,.86)),(1.32,(.80,.30,1.40)),(1.43,(.24,.42,1.48)),(1.54,(-.32,.72,1.14)),(1.65,(-.70,.96,.65)),(1.77,(-.76,1.12,.14)),(2.2,(-.72,1.16,.09)),(2.7,(-.71,1.16,.09))]),38)
+# grips: collar and sleeve, both hands on the sleeve once Uke is down
+collar=(.055,.085,1.462);cn=(.62,.62,.35);el=h['farmR'];sl=el*.5+h['handR']*.5;sn=un(np.cross(FA['R'],EA['R']));sl2=h['uarmR']*.18+h['farmR']*.82;ua=h['uarmR']*.12+h['farmR']*.88;ul=(.115,.075,1.33)
+m.grip('T','R',0,s0+1.38,'chest',collar,cn,fing=(-.5,.6,.45))
+m.grip('T','L',0,3.1,'farmR',sl,-sn,out=.05,wn=1.2)
+m.grip('T','R',s0+1.74,3.1,'uarmR',sl2,(-.4,-.8,.3),out=.055,wn=1.2)
+m.grip('U','R',0,s0+.42,'chest',ul,(1,.25,.1),fing=(-.2,.6,.7))
+m.grip('U','L',0,s0+.76,'uarmR',ua,(-.35,-.85,.2),out=.05,wn=1)
+m.own('U','L',s0+.88,s0+1.10,'chest',(.10,.46,1.08),35);m.own('U','L',s0+1.18,s0+1.32,'chest',(.22,.46,1.16),35)
+m.pos('T','farmR',s0+.54,(None,-.28,1.36),20);m.pos('T','farmR',s0+.68,(.08,-.28,1.36),20)
+# the sleeve hand leads: up and out to eye level, round past the face, down to the left hip
+ARC=[(0,(.02,.19,1.26)),(.2,(.04,.24,1.31)),(.38,(-.02,.33,1.42)),(.52,(-.14,.38,1.50)),(.66,(-.30,.36,1.50)),(.8,(-.45,.24,1.41)),(.91,(-.54,.08,1.25)),(1.01,(-.54,-.08,1.08)),(1.11,(-.46,-.21,.94)),(1.22,(-.33,-.28,.85)),(1.34,(-.20,-.28,.79)),(1.46,(-.12,-.20,.74)),(1.6,(-.08,-.10,.71)),(1.9,(-.07,-.04,.73)),(2.6,(-.08,-.03,.75))]
+m.track('T','handL',K(ARC),110,off=PC['L'])
+m.pos('T','farmL',s0+.58,(-.35,.14,1.42),14);m.pos('T','farmL',s0+.76,(-.46,.04,1.33),14)
+m.track('U','handL',K([(1.46,(-.48,.02,.55)),(1.54,(-.60,.05,.18)),(1.6,(-.63,.10,.05)),(1.9,(-.66,.14,.045)),(2.6,(-.64,.14,.045))]),30)
+# hips deep, chest pulled on to the back; the back of the sweeping thigh against the front of Uke's right thigh
+m.touch(s0+.78,s0+1.16,'pelvis','pelvis');m.touch(s0+.82,s0+1.14,'chest','chest',.01);m.touch(s0+.92,s0+1.2,'thighR','thighR',.0,80)
+PL=[('T','R',s0+.3,s0+.64),('T','L',s0+.82,2.95),('U','L',0,s0+.8),('U','R',0,s0+.8)]
+GR=[('U','T','L',0,3.1,sl+sn*.05,.075),('U','T','R',0,s0+1.38,np.array(collar),.06),('U','T','R',s0+1.74,3.1,sl2,.07),('T','U','L',0,s0+.76,ua,.075),('T','U','R',0,s0+.42,np.array(ul),.06)]
+import cloth
+ramp=lambda t,a,b:float(np.clip((t-a)/(b-a),0,1))
+cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,s0+1.38,s0+1.46)+.75*ramp(t,s0+1.68,s0+1.78))
+cloth.FIST['U']=lambda t:(1-.92*ramp(t,s0+.76,s0+.9),1-.62*ramp(t,s0+.48,s0+.62))
+
+=====FILE hizaguruma.py=====
+from solve import *
+m=Move(2.9);s0=.3;K=lambda k:[(a+s0,b) for a,b in k]
+Y=ypr
+# seconds are measured from the start of the entry; the throw itself runs .7 to 1.6
+m.root('T',K([(0,(-.47,0,.915)),(.15,(-.44,-.02,.87)),(.3,(-.39,-.03,.80)),(.45,(-.36,-.04,.77)),(.58,(-.33,-.05,.80)),(.72,(-.24,-.11,.88)),(.84,(-.15,-.17,.94)),(.96,(-.12,-.20,.95)),(1.08,(-.10,-.22,.94)),(1.2,(-.08,-.25,.92)),(1.35,(-.05,-.28,.91)),(1.5,(-.01,-.31,.91)),(1.7,(.02,-.33,.90)),(2.6,(.02,-.33,.90))]),
+ K([(0,Y(0,3)),(.15,Y(0,10)),(.3,Y(0,20)),(.45,Y(0,24)),(.58,Y(2,20)),(.72,Y(8,8)),(.84,Y(20,-3)),(.96,Y(34,-6)),(1.08,Y(52,-4)),(1.2,Y(72,2)),(1.35,Y(94,12)),(1.5,Y(112,22)),(1.7,Y(126,28)),(2.6,Y(132,29))]))
+m.ori('T','chest',K([(0,Y(0,4)),(.15,Y(0,16)),(.3,Y(0,30)),(.45,Y(0,34)),(.58,Y(4,28)),(.72,Y(14,13)),(.84,Y(32,2)),(.96,Y(52,0)),(1.08,Y(74,4)),(1.2,Y(92,14)),(1.35,Y(110,28)),(1.5,Y(124,40)),(1.7,Y(134,46)),(2.6,Y(138,47))]),5)
+m.ori('T','head',K([(0,Y(0,6)),(.3,Y(0,16)),(.58,Y(4,16)),(.84,Y(36,6)),(1.08,Y(84,12)),(1.35,Y(118,40)),(1.7,Y(136,56)),(2.6,Y(140,58))]),3)
+m.root('U',K([(0,(.42,0,.92)),(.15,(.47,.0,.92)),(.35,(.54,.01,.92)),(.55,(.55,.015,.925)),(.72,(.52,.02,.94)),(.84,(.46,.03,.95)),(.96,(.38,.06,.965)),(1.04,(.30,.10,.965)),(1.12,(.21,.15,.95)),(1.2,(.10,.23,.90)),(1.28,(-.03,.33,.76)),(1.36,(-.14,.43,.52)),(1.44,(-.21,.51,.28)),(1.52,(-.26,.56,.155)),(1.7,(-.35,.60,.135)),(2.0,(-.40,.61,.135))]),
+ K([(0,uf((0,0,1),(-1,0,0))),(.35,uf((-.10,0,1),(-1,0,0))),(.6,uf((-.16,0,1),(-1,.0,0))),(.72,uf((-.26,.0,.97),(-1,0,0))),(.84,uf((-.40,.03,.91),(-1,-.10,0))),(.94,uf((-.60,.06,.80),(-.9,-.35,-.4))),(1.02,uf((-.80,.08,.58),(-.6,-.62,-.6))),(1.1,uf((-.95,.10,.30),(-.25,-.85,-.5))),(1.18,uf((-.99,.12,.02),(-.05,-1,-.15))),(1.27,uf((-.95,.05,-.22),(-.1,-.9,.35))),(1.36,uf((-.82,-.22,-.30),(-.25,-.5,.8))),(1.45,uf((-.66,-.60,-.02),(-.2,-.1,1))),(1.56,uf((-.40,-.88,.12),(-.15,.1,1))),(1.75,uf((-.08,-.98,.16),(-.45,.1,.88))),(2.05,uf((.10,-.97,.20),(-.72,.0,.62)))]))
+m.ori('U','chest',K([(0,uf((0,0,1),(-1,0,0))),(.35,uf((-.14,0,.98),(-1,0,0))),(.6,uf((-.22,0,.97),(-1,.0,0))),(.72,uf((-.36,.02,.93),(-1,-.04,0))),(.84,uf((-.56,.05,.83),(-1,-.25,-.2))),(.94,uf((-.76,.08,.62),(-.75,-.55,-.6))),(1.02,uf((-.92,.10,.34),(-.35,-.82,-.6))),(1.1,uf((-.98,.10,.08),(-.05,-1,-.3))),(1.18,uf((-.97,.04,-.14),(.0,-1,.1))),(1.27,uf((-.88,-.15,-.30),(-.15,-.75,.6))),(1.36,uf((-.72,-.45,-.22),(-.25,-.35,.9))),(1.45,uf((-.56,-.76,.10),(-.2,-.05,1))),(1.56,uf((-.34,-.90,.22),(-.2,.1,.95))),(2.05,uf((.08,-.94,.32),(-.72,.05,.6)))]),3)
+m.ori('U','head',K([(0,uf((0,0,1),(-1,0,0))),(.72,uf((-.22,.0,.98),(-1,0,0))),(.94,uf((-.6,.1,.78),(-.8,-.4,-.3))),(1.1,uf((-.86,.1,.42),(-.3,-.9,-.1))),(1.27,uf((-.85,-.1,.35),(-.2,-.8,.6))),(1.45,uf((-.55,-.55,.6),(-.5,.2,.8))),(2.05,uf((.05,-.78,.6),(-.8,.2,.4)))]),1.5)
+# footwork: Tori's right foot steps back to draw Uke, then forward and turned in; the left sole goes to Uke's right knee
+m.plant('T','L',0,s0+.74,(-.33,.13,0),[(0,6)],[(s0+.6,0),(s0+.74,.07)])
+m.plant('T','R',0,s0+.04,(-.36,-.12,0),[(0,-8)],[(s0,.0),(s0+.04,.04)])
+m.track('T','footR',K([(.12,(-.55,-.14,.13)),(.2,(-.72,-.15,.13))]),30)
+m.plant('T','R',s0+.27,s0+.56,(-.68,-.16,0),[(0,-10)],[(s0+.27,.06),(s0+.56,.10)])
+m.track('T','footR',K([(.62,(-.60,-.20,.14)),(.68,(-.38,-.30,.13)),(.74,(-.20,-.33,.11))]),30)
+m.plant('T','R',s0+.80,3.0,(.0,-.24,0),[(s0+.8,40),(s0+1.0,58),(s0+1.3,88),(s0+1.6,108)],[(s0+.78,.03),(s0+.9,.01)])
+# Uke: right foot back and light, left foot forward carrying the weight; the right foot stays as the hub of the wheel
+m.plant('U','L',0,s0+1.0,(.33,-.13,0),[(0,180)],[(s0+.6,0),(s0+.8,.04),(s0+1.0,.14)])
+m.plant('U','R',0,s0+.05,(.33,.13,0),[(0,178)],[(0,0),(s0+.05,.06)])
+m.track('U','footR',K([(.12,(.62,.14,.12)),(.2,(.82,.15,.13))]),30)
+m.plant('U','R',s0+.27,s0+1.08,(.70,.15,0),[(0,176),(s0+.9,182),(s0+1.08,205)],[(s0+.27,.05),(s0+.6,.07),(s0+.95,.11),(s0+1.08,.15)])
+m.track('U','footL',K([(1.02,(.62,-.12,.25)),(1.09,(.82,-.06,.48)),(1.16,(.90,.0,.80)),(1.24,(.80,.10,1.18)),(1.32,(.52,.30,1.30)),(1.42,(.05,.78,.98)),(1.52,(-.38,1.18,.55)),(1.62,(-.70,1.36,.20)),(1.75,(-.86,1.38,.09)),(2.2,(-.90,1.36,.08))]),38)
+m.track('U','footR',K([(1.13,(.84,.17,.18)),(1.21,(.86,.20,.30)),(1.29,(.88,.30,.58)),(1.38,(.74,.55,.92)),(1.48,(.40,.98,.98)),(1.58,(.05,1.28,.62)),(1.68,(-.12,1.42,.25)),(1.8,(-.20,1.42,.10)),(2.2,(-.28,1.40,.09))]),38)
+# grips
+collar=(.055,.085,1.462);cn=(.62,.62,.35);el=h['farmR'];sl=el*.5+h['handR']*.5;sn=un(np.cross(FA['R'],EA['R']));sl2=h['uarmR']*.18+h['farmR']*.82;ua=h['uarmR']*.12+h['farmR']*.88;ul=(.115,.075,1.33)
+m.grip('T','R',0,s0+1.36,'chest',collar,cn,fing=(-.5,.6,.45))
+m.grip('T','L',0,3.1,'farmR',sl,-sn,out=.05,wn=1.2)
+m.grip('T','R',s0+1.72,3.1,'uarmR',sl2,(-.4,-.8,.3),out=.055,wn=1.2)
+m.grip('U','R',0,s0+.70,'chest',ul,(1,.25,.1),fing=(-.2,.6,.7))
+m.grip('U','L',0,s0+1.17,'uarmR',ua,(-.35,-.85,.2),out=.05,wn=1)
+m.own('U','L',s0+1.29,s0+1.38,'chest',(.34,.52,1.52),30)
+# the wheel: the left hand goes out and up, round to Tori's left, and down past the left hip
+ARC=[(0,(.02,.19,1.26)),(.2,(.06,.20,1.16)),(.4,(.06,.21,1.13)),(.56,(.02,.24,1.22)),(.68,(-.07,.30,1.32)),(.78,(-.18,.37,1.36)),(.88,(-.31,.40,1.31)),(.98,(-.42,.36,1.20)),(1.08,(-.47,.28,1.06)),(1.18,(-.46,.19,.92)),(1.28,(-.42,.12,.82)),(1.4,(-.37,.10,.74)),(1.55,(-.33,.07,.71)),(1.8,(-.28,.02,.76)),(2.5,(-.26,.0,.78))]
+m.track('T','handL',K(ARC),90,off=PC['L'])
+m.track('U','handL',K([(1.42,(-.84,.62,.62)),(1.50,(-.92,.60,.30)),(1.58,(-.98,.55,.05)),(1.8,(-1.02,.46,.045)),(2.5,(-1.0,.44,.045))]),30)
+PL=[('T','L',0,s0+.6),('T','R',s0+.85,2.85),('U','L',0,s0+.8),('U','R',s0+.3,s0+1.1)]
+GR=[('U','T','L',0,3.1,sl+sn*.05,.075),('U','T','R',0,s0+1.36,np.array(collar),.06),('U','T','R',s0+1.72,3.1,sl2,.07),('T','U','L',0,s0+1.17,ua,.075),('T','U','R',0,s0+.70,np.array(ul),.06)]
+# Tori's sole on the front of Uke's right knee, held there while Uke turns over it, then back to the mat
+m.track('T','footL',K([(.78,(-.10,.13,.27)),(.83,(.16,.14,.42))]),30)
+m.sole('T','L',s0+.89,s0+1.13,'shinR',h['shinR']+np.array([.064,-.012,-.01]),(.97,-.22,0),w=520)
+m.track('T','footL',K([(1.22,(.24,.10,.44)),(1.31,(.06,-.08,.24)),(1.38,(-.06,-.24,.13))]),30)
+m.plant('T','L',s0+1.44,3.0,(-.23,-.26,0),[(0,132)],[(s0+1.44,.04),(s0+1.6,0)])
+PL.append(('T','L',s0+1.5,2.85))
+import cloth
+ramp=lambda t,a,b:float(np.clip((t-a)/(b-a),0,1))
+cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,s0+1.36,s0+1.44)+.75*ramp(t,s0+1.66,s0+1.76))
+cloth.FIST['U']=lambda t:(1-.92*ramp(t,s0+1.17,s0+1.28),1-.62*ramp(t,s0+.76,s0+.9))
+
+=====FILE osotogari.py=====
+from solve import *
+m=Move(3.1);s0=.3;K=lambda k:[(a+s0,b) for a,b in k]
+Y=ypr
+m.root('T',K([(0,(-.47,0,.915)),(.15,(-.44,.01,.89)),(.3,(-.39,.03,.87)),(.45,(-.27,.10,.87)),(.6,(-.10,.19,.88)),(.72,(.03,.27,.90)),(.85,(.14,.31,.93)),(1.01,(.19,.33,.94)),(1.13,(.20,.34,.92)),(1.25,(.21,.35,.90)),(1.37,(.23,.36,.89)),(1.61,(.25,.38,.90)),(2.1,(.24,.39,.91)),(2.6,(.12,.37,.90))]),
+ K([(0,Y(0,3)),(.15,Y(0,10)),(.3,Y(-3,14)),(.45,Y(-6,14)),(.6,Y(-10,9)),(.72,Y(-14,3)),(.85,Y(-16,-3)),(1.01,Y(-16,-4)),(1.13,Y(-14,8)),(1.25,Y(-12,24)),(1.37,Y(-10,42)),(1.49,Y(-8,55)),(1.61,Y(-6,66)),(1.85,Y(-4,73)),(2.1,Y(-2,64)),(2.35,Y(0,38)),(2.6,Y(2,24))]))
+m.ori('T','chest',K([(0,Y(0,4)),(.15,Y(0,18)),(.3,Y(-3,26)),(.45,Y(-6,22)),(.6,Y(-10,13)),(.72,Y(-16,6)),(.85,Y(-20,0)),(1.01,Y(-20,2)),(1.13,Y(-18,16)),(1.25,Y(-15,34)),(1.37,Y(-12,52)),(1.49,Y(-8,64)),(1.61,Y(-4,72)),(1.85,Y(0,75)),(2.1,Y(2,68)),(2.35,Y(4,52)),(2.6,Y(5,42))]),5)
+m.ori('T','head',K([(0,Y(0,6)),(.3,Y(0,14)),(.6,Y(-12,10)),(.85,Y(-22,4)),(1.13,Y(-16,18)),(1.37,Y(-8,48)),(1.61,Y(0,66)),(2.6,Y(6,58))]),3)
+m.root('U',K([(0,(.44,0,.92)),(.3,(.41,0,.93)),(.6,(.365,.0,.94)),(.85,(.345,.01,.95)),(1.01,(.35,.015,.955)),(1.13,(.375,.02,.95)),(1.25,(.43,.03,.91)),(1.37,(.49,.03,.80)),(1.49,(.52,.02,.60)),(1.58,(.52,.0,.40)),(1.68,(.53,-.02,.20)),(1.8,(.58,-.04,.14)),(2.0,(.68,-.05,.135)),(2.3,(.74,-.05,.135))]),
+ K([(0,uf((0,0,1),(-1,0,0))),(.4,uf((-.05,.02,1),(-1,0,0))),(.7,uf((.02,.05,1),(-1,0,0))),(.9,uf((.10,.10,.99),(-1,0,0))),(1.05,uf((.17,.16,.97),(-1,0,.1))),(1.15,uf((.30,.24,.92),(-1,0,.3))),(1.25,uf((.48,.36,.80),(-.85,0,.5))),(1.37,uf((.64,.56,.45),(-.6,-.05,.8))),(1.49,uf((.66,.70,-.12),(-.12,.02,1))),(1.58,uf((.58,.77,-.28),(.05,.05,1))),(1.7,uf((.42,.90,-.02),(.15,.0,1))),(1.85,uf((.10,.98,.12),(.35,.05,.93))),(2.05,uf((-.18,.96,.16),(.55,.1,.82))),(2.3,uf((-.30,.93,.18),(.65,.15,.74)))]))
+m.ori('U','chest',K([(0,uf((0,0,1),(-1,0,0))),(.4,uf((-.08,.02,1),(-1,0,0))),(.7,uf((.05,.08,1),(-1,0,0))),(.9,uf((.18,.16,.97),(-1,0,.1))),(1.05,uf((.28,.24,.92),(-1,0,.2))),(1.15,uf((.42,.34,.84),(-.9,0,.4))),(1.25,uf((.58,.46,.66),(-.75,0,.65))),(1.37,uf((.68,.64,.32),(-.45,-.0,.9))),(1.49,uf((.66,.74,-.05),(-.05,.05,1))),(1.58,uf((.58,.80,.0),(.05,.0,1))),(1.7,uf((.40,.90,.14),(.15,-.1,1))),(1.85,uf((.10,.96,.24),(.32,-.1,.93))),(2.3,uf((-.28,.92,.28),(.6,.0,.78)))]),3)
+m.ori('U','head',K([(0,uf((0,0,1),(-1,0,0))),(.85,uf((.05,.1,1),(-1,0,0))),(1.15,uf((.25,.28,.92),(-1,0,.1))),(1.37,uf((.45,.55,.70),(-.8,-.2,.55))),(1.58,uf((.42,.68,.60),(-.4,-.5,.8))),(2.3,uf((-.2,.82,.52),(.6,-.3,.7)))]),2)
+# footwork: the left foot goes deep, level with Uke's right foot and outside it; the right leg swings through, then back
+m.plant('T','L',0,s0+.24,(-.35,.13,0),[(0,6)],[(s0+.1,0),(s0+.24,.07)])
+m.track('T','footL',K([(.32,(-.34,.17,.13)),(.42,(-.12,.27,.13)),(.52,(.12,.37,.11))]),30)
+m.plant('T','L',s0+.62,3.2,(.40,.445,0),[(0,-4)],[(s0+.6,.02),(s0+.7,0)])
+m.plant('T','R',0,s0+.70,(-.44,-.12,0),[(0,-8)],[(s0+.3,0),(s0+.45,.04),(s0+.70,.13)])
+m.track('T','footR',K([(.80,(-.30,.06,.17)),(.88,(.18,.21,.20)),(.95,(.66,.26,.46)),(1.01,(.98,.265,.70)),(1.06,(1.0,.27,.68)),(1.12,(.82,.24,.42)),(1.18,(.64,.15,.24)),(1.24,(.42,.10,.24)),(1.30,(.12,.09,.36)),(1.37,(-.20,.12,.60)),(1.49,(-.50,.20,.92)),(1.61,(-.58,.27,1.16)),(1.75,(-.57,.3,1.32)),(1.92,(-.55,.32,1.37)),(2.1,(-.49,.34,1.18)),(2.28,(-.26,.33,.60)),(2.42,(-.06,.29,.17))]),110)
+m.plant('T','R',s0+2.52,3.2,(.02,.22,0),[(0,-12)])
+m.plant('U','L',0,s0+1.2,(.33,-.13,0),[(0,180)],[(s0+1.0,0),(s0+1.12,-.0),(s0+1.2,.06)]);m.plant('U','R',0,s0+1.15,(.33,.13,0),[(0,178)],[(0,0)])
+m.track('U','footR',K([(1.20,(.38,.13,.10)),(1.25,(.20,.12,.24)),(1.31,(-.06,.09,.56)),(1.37,(-.24,.03,.98)),(1.49,(.38,-.08,1.44)),(1.61,(1.04,-.30,.95)),(1.73,(1.36,-.48,.42)),(1.88,(1.47,-.52,.12)),(2.3,(1.50,-.52,.08))]),35)
+m.track('U','footL',K([(1.29,(.05,-.16,.20)),(1.37,(-.36,-.20,.60)),(1.49,(-.30,-.30,1.18)),(1.61,(.22,-.48,1.22)),(1.73,(.76,-.70,.84)),(1.86,(1.08,-.80,.36)),(2.0,(1.18,-.80,.09)),(2.3,(1.20,-.80,.08))]),35)
+# grips
+collar=(.055,.085,1.462);cn=(.62,.62,.35);el=h['farmR'];sl=el*.5+h['handR']*.5;sn=un(np.cross(FA['R'],EA['R']));sl2=h['uarmR']*.18+h['farmR']*.82;ua=h['uarmR']*.12+h['farmR']*.88;ul=(.115,.075,1.33)
+m.grip('T','R',0,s0+1.52,'chest',collar,cn,fing=(-.5,.6,.45))
+m.grip('T','L',0,3.2,'farmR',sl,-sn,out=.05,wn=1.2)
+m.grip('T','R',s0+1.86,3.2,'uarmR',sl2,(-.4,-.8,.3),out=.055,wn=1.2)
+m.grip('U','R',0,s0+.86,'chest',ul,(1,.25,.1),fing=(-.2,.6,.7))
+m.grip('U','L',0,s0+1.12,'uarmR',ua,(-.35,-.85,.2),out=.05,wn=1)
+m.own('U','L',s0+1.26,s0+1.46,'chest',(.36,.50,1.50),30)
+# the sleeve hand draws Uke on, then pins the sleeve to Tori's own left side and pulls it down with the reap
+ARC=[(0,(.02,.19,1.26)),(.18,(-.06,.22,1.25)),(.36,(-.06,.29,1.22)),(.55,(.0,.40,1.17)),(.72,(.05,.49,1.10)),(.9,(.09,.53,1.05)),(1.05,(.10,.54,1.0)),(1.18,(.13,.55,.93)),(1.32,(.20,.56,.84)),(1.46,(.30,.57,.76)),(1.6,(.38,.55,.71)),(1.9,(.44,.52,.72)),(2.3,(.44,.48,.78)),(2.7,(.40,.45,.84))]
+m.track('T','handL',K(ARC),70,off=PC['L'])
+m.track('U','handL',K([(1.50,(1.02,.32,.62)),(1.58,(1.13,.26,.30)),(1.66,(1.18,.20,.05)),(1.9,(1.22,.12,.045)),(2.7,(1.2,.10,.045))]),30)
+# chest to chest as the leg swings; the reaping leg meets the back of Uke's right leg
+m.touch(s0+.86,s0+1.22,'chest','chest',.02);m.touch(s0+1.17,s0+1.34,'shinR','shinR',.0,90);m.touch(s0+1.17,s0+1.30,'thighR','thighR',.02)
+PL=[('T','L',s0+.66,3.05),('U','L',0,s0+1.05),('U','R',0,s0+1.12)]
+GR=[('U','T','L',0,3.2,sl+sn*.05,.075),('U','T','R',0,s0+1.52,np.array(collar),.06),('U','T','R',s0+1.86,3.2,sl2,.07),('T','U','L',0,s0+1.12,ua,.075),('T','U','R',0,s0+.86,np.array(ul),.06)]
+import cloth
+ramp=lambda t,a,b:float(np.clip((t-a)/(b-a),0,1))
+cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,s0+1.52,s0+1.6)+.75*ramp(t,s0+1.8,s0+1.9))
+cloth.FIST['U']=lambda t:(1-.92*ramp(t,s0+1.12,s0+1.26),1-.62*ramp(t,s0+.9,s0+1.05))
+
+=====FILE osotootoshi.py=====
+from solve import *
+m=Move(2.95);s0=.3;K=lambda k:[(a+s0,b) for a,b in k]
+Y=ypr
+m.root('T',K([(0,(-.47,0,.915)),(.12,(-.41,.02,.89)),(.25,(-.28,.09,.875)),(.38,(-.11,.18,.88)),(.5,(.0,.26,.90)),(.62,(.08,.31,.925)),(.79,(.13,.33,.94)),(1.03,(.15,.34,.93)),(1.15,(.14,.345,.91)),(1.27,(.12,.35,.88)),(1.39,(.07,.35,.835)),(1.51,(.02,.35,.79)),(1.63,(-.02,.35,.765)),(1.8,(-.04,.35,.755)),(2.6,(-.04,.35,.76))]),
+ K([(0,Y(0,3)),(.15,Y(0,9)),(.3,Y(-4,10)),(.45,Y(-10,6)),(.6,Y(-14,1)),(.79,Y(-16,-4)),(1.03,Y(-16,-2)),(1.15,Y(-15,8)),(1.27,Y(-14,20)),(1.39,Y(-13,31)),(1.51,Y(-12,40)),(1.65,Y(-11,45)),(2.6,Y(-10,46))]))
+m.ori('T','chest',K([(0,Y(0,4)),(.15,Y(0,14)),(.3,Y(-4,15)),(.45,Y(-12,10)),(.6,Y(-18,5)),(.79,Y(-20,2)),(1.03,Y(-20,6)),(1.15,Y(-18,18)),(1.27,Y(-15,32)),(1.39,Y(-11,46)),(1.51,Y(-7,57)),(1.65,Y(-4,63)),(2.6,Y(-2,65))]),5)
+m.ori('T','head',K([(0,Y(0,6)),(.3,Y(-2,10)),(.6,Y(-20,8)),(1.03,Y(-22,8)),(1.27,Y(-14,30)),(1.51,Y(-4,56)),(1.7,Y(2,64)),(2.6,Y(4,66))]),3)
+m.root('U',K([(0,(.44,0,.92)),(.35,(.42,0,.935)),(.7,(.395,.005,.945)),(1.0,(.385,.01,.95)),(1.15,(.40,.02,.94)),(1.27,(.425,.02,.89)),(1.39,(.45,.01,.77)),(1.51,(.47,-.02,.51)),(1.60,(.48,-.04,.27)),(1.69,(.50,-.05,.155)),(1.85,(.55,-.06,.135)),(2.2,(.62,-.06,.135))]),
+ K([(0,uf((0,0,1),(-1,0,0))),(.4,uf((.0,.03,1),(-1,0,0))),(.7,uf((.07,.08,1),(-1,0,0))),(1.0,uf((.14,.15,.98),(-1,0,.1))),(1.15,uf((.24,.24,.94),(-1,0,.2))),(1.27,uf((.38,.40,.83),(-.9,0,.4))),(1.39,uf((.48,.62,.60),(-.75,0,.65))),(1.51,uf((.50,.84,.16),(-.42,.05,.9))),(1.62,uf((.42,.90,-.06),(-.05,.05,1))),(1.75,uf((.26,.96,.06),(.15,.0,1))),(1.95,uf((.02,.98,.14),(.40,.0,.9))),(2.2,uf((-.10,.97,.17),(.55,.0,.82)))]))
+m.ori('U','chest',K([(0,uf((0,0,1),(-1,0,0))),(.4,uf((.0,.04,1),(-1,0,0))),(.7,uf((.12,.13,.98),(-1,0,0))),(1.0,uf((.22,.24,.95),(-1,0,.15))),(1.15,uf((.34,.35,.87),(-.95,0,.3))),(1.27,uf((.48,.52,.70),(-.85,0,.5))),(1.39,uf((.54,.72,.42),(-.65,0,.75))),(1.51,uf((.50,.86,.08),(-.3,.05,.95))),(1.62,uf((.42,.90,.08),(-.02,.0,1))),(1.75,uf((.24,.94,.20),(.12,-.1,1))),(1.95,uf((.02,.96,.26),(.34,-.1,.93))),(2.2,uf((-.10,.94,.30),(.5,.0,.85)))]),3)
+m.ori('U','head',K([(0,uf((0,0,1),(-1,0,0))),(.9,uf((.08,.12,1),(-1,0,0))),(1.2,uf((.25,.30,.92),(-1,0,.1))),(1.42,uf((.38,.6,.70),(-.8,-.2,.55))),(1.6,uf((.32,.72,.62),(-.45,-.5,.8))),(2.2,uf((-.06,.82,.55),(.5,-.35,.75)))]),2)
+# footwork: one deep step beside Uke, knee up past him, then the leg slides down the back of his thigh and the foot goes back to the mat
+m.plant('T','L',0,s0+.08,(-.36,.13,0),[(0,6)],[(s0+.0,0),(s0+.08,.06)])
+m.track('T','footL',K([(.16,(-.34,.19,.13)),(.25,(-.13,.29,.13)),(.34,(.08,.37,.11))]),30)
+m.plant('T','L',s0+.44,3.0,(.345,.445,0),[(0,-4)],[(s0+.42,.02),(s0+.52,0)])
+m.plant('T','R',0,s0+.52,(-.44,-.12,0),[(0,-8)],[(s0+.15,0),(s0+.35,.05),(s0+.52,.13)])
+m.track('T','shinR',K([(.70,(.40,.24,.72)),(.79,(.58,.27,.86)),(.91,(.60,.27,.87)),(1.03,(.60,.265,.84)),(1.12,(.55,.20,.66)),(1.18,(.49,.15,.54))]),120)
+m.track('T','footR',K([(.60,(-.20,.10,.17)),(.68,(.20,.23,.26)),(.76,(.52,.27,.42)),(.86,(.70,.27,.47)),(.97,(.74,.27,.47)),(1.06,(.71,.23,.38)),(1.13,(.64,.12,.27)),(1.19,(.54,.04,.18)),(1.25,(.34,.03,.15)),(1.31,(.08,.05,.14)),(1.38,(-.22,.12,.14)),(1.45,(-.42,.19,.12))]),110)
+m.plant('T','R',s0+1.52,3.0,(-.40,.21,0),[(0,-28)],[(s0+1.5,.07),(s0+1.7,.02)])
+m.plant('U','L',0,s0+1.27,(.33,-.13,0),[(0,180)],[(s0+1.0,0),(s0+1.27,.02)]);m.plant('U','R',0,s0+1.17,(.33,.13,0),[(0,178)],[(0,0)])
+m.track('U','footR',K([(1.21,(.36,.13,.10)),(1.27,(.14,.11,.18)),(1.33,(-.16,.07,.32)),(1.40,(-.42,.02,.60)),(1.51,(-.30,-.06,1.18)),(1.63,(.45,-.20,1.12)),(1.75,(1.08,-.42,.72)),(1.88,(1.28,-.55,.28)),(2.02,(1.36,-.60,.09)),(2.3,(1.40,-.60,.08))]),38)
+m.track('U','footL',K([(1.34,(.36,-.22,.09)),(1.42,(.28,-.40,.09)),(1.51,(.26,-.64,.12)),(1.63,(.40,-.84,.18)),(1.75,(.62,-.90,.12)),(1.9,(.80,-.90,.085)),(2.3,(.88,-.89,.08))]),38)
+# grips
+collar=(.055,.085,1.462);cn=(.62,.62,.35);el=h['farmR'];sl=el*.5+h['handR']*.5;sn=un(np.cross(FA['R'],EA['R']));sl2=h['uarmR']*.18+h['farmR']*.82;ua=h['uarmR']*.12+h['farmR']*.88;ul=(.115,.075,1.33)
+m.grip('T','R',0,s0+1.58,'chest',collar,cn,fing=(-.5,.6,.45))
+m.grip('T','L',0,3.1,'farmR',sl,-sn,out=.05,wn=1.2)
+m.grip('T','R',s0+1.92,3.1,'uarmR',sl2,(-.4,-.8,.3),out=.055,wn=1.2)
+m.grip('U','R',0,s0+.62,'chest',ul,(1,.25,.1),fing=(-.2,.6,.7))
+m.grip('U','L',0,s0+1.18,'uarmR',ua,(-.35,-.85,.2),out=.05,wn=1)
+m.own('U','L',s0+1.32,s0+1.5,'chest',(.36,.50,1.50),30)
+ARC=[(0,(.02,.19,1.26)),(.15,(-.05,.23,1.25)),(.32,(-.02,.33,1.20)),(.5,(.06,.44,1.13)),(.68,(.10,.51,1.06)),(.9,(.11,.54,1.01)),(1.1,(.12,.55,.96)),(1.23,(.15,.56,.88)),(1.36,(.23,.56,.78)),(1.5,(.33,.55,.68)),(1.62,(.39,.53,.60)),(1.9,(.42,.51,.60)),(2.6,(.42,.49,.62))]
+m.track('T','handL',K(ARC),70,off=PC['L'])
+m.track('U','handL',K([(1.54,(1.02,.32,.52)),(1.62,(1.12,.26,.24)),(1.69,(1.16,.20,.05)),(1.9,(1.20,.12,.045)),(2.6,(1.18,.10,.045))]),30)
+m.touch(s0+.66,s0+1.28,'chest','chest',.02);m.touch(s0+1.13,s0+1.22,'thighR','thighR',.0,80);m.touch(s0+1.16,s0+1.32,'shinR','shinR',.0,80)
+PL=[('T','L',s0+.48,2.9),('T','R',s0+1.6,2.9),('U','L',0,s0+1.2),('U','R',0,s0+1.12)]
+GR=[('U','T','L',0,3.1,sl+sn*.05,.075),('U','T','R',0,s0+1.58,np.array(collar),.06),('U','T','R',s0+1.92,3.1,sl2,.07),('T','U','L',0,s0+1.18,ua,.075),('T','U','R',0,s0+.62,np.array(ul),.06)]
+import cloth
+ramp=lambda t,a,b:float(np.clip((t-a)/(b-a),0,1))
+cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,s0+1.58,s0+1.66)+.75*ramp(t,s0+1.86,s0+1.96))
+cloth.FIST['U']=lambda t:(1-.92*ramp(t,s0+1.18,s0+1.32),1-.62*ramp(t,s0+.66,s0+.8))
+
+=====FILE rig.py=====
+# reduces the MakeHuman rig to the bones we animate; every bone's rest frame is world-aligned (x forward, y left, z up)
+import numpy as np
+from body import *
+BN=['pelvis','spine','chest','neck','head'];PA=[-1,0,1,2,3];SRC={'pelvis':['root','spine05','pelvis.L','pelvis.R'],'spine':['spine04','spine03'],'chest':['spine02','spine01'],'neck':['neck01','neck02','neck03'],'head':['head']}
+HD={'pelvis':None,'spine':'spine04','chest':'spine02','neck':'neck01','head':'head'}
+def add(n,p,src,h):BN.append(n);PA.append(BN.index(p));SRC[n]=src;HD[n]=h
+for s in 'LR':
+    e='.'+s
+    add('clav'+s,'chest',['clavicle'+e],'clavicle'+e);add('uarm'+s,'clav'+s,['shoulder01'+e,'upperarm01'+e],'shoulder01'+e);add('uatw'+s,'uarm'+s,['upperarm02'+e],'upperarm02'+e)
+    add('farm'+s,'uatw'+s,['lowerarm01'+e],'lowerarm01'+e);add('fatw'+s,'farm'+s,['lowerarm02'+e],'lowerarm02'+e);add('hand'+s,'fatw'+s,['wrist'+e]+[f'metacarpal{i}{e}' for i in range(1,5)],'wrist'+e)
+    for f in range(1,6):
+        for k in range(1,4):add(f'f{f}{k}{s}','hand'+s if k==1 else f'f{f}{k-1}{s}',[f'finger{f}-{k}{e}'],f'finger{f}-{k}{e}')
+    add('thigh'+s,'pelvis',['upperleg01'+e],'upperleg01'+e);add('thtw'+s,'thigh'+s,['upperleg02'+e],'upperleg02'+e);add('shin'+s,'thtw'+s,['lowerleg01'+e,'lowerleg02'+e],'lowerleg01'+e);add('foot'+s,'shin'+s,['foot'+e],'foot'+e)
+    add('toes'+s,'foot'+s,[k for k in B if k.startswith('toe') and k.endswith(e)],'toe2-1'+e)
+H=np.array([cv(head[HD[n]]) if HD[n] else [-.02,0,.93] for n in BN])
+# shoulder joint centre: MakeHuman's shoulder01 head sits a little inside; the ball joint is where the upper arm starts to swing
+for s in 'LR':
+    i=BN.index('uarm'+s);H[i]=cv(head['shoulder01.'+s])*.55+cv(head['upperarm01.'+s])*.45
+    H[BN.index('toes'+s)]=cv(np.mean([head[f'toe{k}-1.{s}'] for k in range(1,6)],0))
+bi={}
+for n in BN:
+    for b in SRC[n]:bi[b]=n
+def up(b):
+    while b not in bi:
+        b=B[b]['parent']
+        if b is None:return 'pelvis'
+    return bi[b]
+P=cv(V);N=len(P);SW=np.zeros((N,len(BN)))
+for b,l in W.items():
+    if b in B:
+        j=BN.index(up(b))
+        for v,w in l:SW[v,j]+=w
+SW/=np.maximum(SW.sum(1,keepdims=True),1e-9)
+if __name__=='__main__':
+    for n,h,p in zip(BN,H,PA):
+        if not n[0]=='f' or n[:4] in('farm','fatw','foot'):print(n,BN[p] if p>=0 else '-',h.round(3))
+    print(len(BN),(SW[:13380].sum(1)<.99).sum())
+    np.savez('rig.npz',BN=BN,PA=PA,H=H,P=P,SW=SW)
+
+=====FILE sasae.py=====
+from solve import *
+m=Move(2.9);s0=.3;K=lambda k:[(a+s0,b) for a,b in k]
+Y=ypr
+m.root('T',K([(0,(-.47,0,.915)),(.2,(-.46,-.02,.87)),(.35,(-.42,-.05,.85)),(.5,(-.28,-.11,.865)),(.62,(-.14,-.18,.89)),(.72,(-.04,-.22,.92)),(.82,(.05,-.25,.935)),(.92,(.12,-.265,.94)),(1.02,(.18,-.29,.94)),(1.12,(.24,-.33,.94)),(1.25,(.30,-.40,.93)),(1.4,(.34,-.47,.92)),(1.6,(.36,-.52,.91)),(2.6,(.36,-.53,.91))]),
+ K([(0,Y(0,3)),(.2,Y(0,12)),(.35,Y(2,16)),(.5,Y(8,12)),(.62,Y(24,4)),(.72,Y(44,-2,-5)),(.82,Y(63,-5,-10)),(.92,Y(78,-5,-12)),(1.02,Y(93,-2,-11)),(1.12,Y(110,4,-7)),(1.25,Y(130,12,-3)),(1.4,Y(146,19)),(1.6,Y(156,23)),(2.6,Y(160,24))]))
+m.ori('T','chest',K([(0,Y(0,4)),(.2,Y(0,18)),(.35,Y(4,22)),(.5,Y(14,15)),(.62,Y(34,5)),(.72,Y(58,-2,-6)),(.82,Y(80,-4,-12)),(.92,Y(98,-2,-13)),(1.02,Y(114,4,-10)),(1.12,Y(130,13,-5)),(1.25,Y(147,25)),(1.4,Y(158,35)),(1.6,Y(163,41)),(2.6,Y(165,42))]),5)
+m.ori('T','head',K([(0,Y(0,6)),(.35,Y(2,10)),(.62,Y(34,4)),(.82,Y(82,2)),(1.02,Y(122,16)),(1.25,Y(152,40)),(1.6,Y(166,54)),(2.6,Y(166,56))]),3)
+m.root('U',K([(0,(.42,0,.92)),(.35,(.41,0,.925)),(.6,(.40,.0,.94)),(.72,(.385,.01,.955)),(.82,(.35,.02,.965)),(.92,(.285,.035,.97)),(1.02,(.18,.07,.975)),(1.12,(.04,.13,.975)),(1.22,(-.09,.21,.95)),(1.32,(-.18,.28,.88)),(1.42,(-.26,.33,.72)),(1.52,(-.33,.355,.44)),(1.61,(-.39,.36,.20)),(1.7,(-.43,.37,.145)),(1.9,(-.46,.375,.135))]),
+ K([(0,uf((0,0,1),(-1,0,0))),(.35,uf((-.05,0,1),(-1,0,0))),(.6,uf((-.09,0,1),(-1,.0,0))),(.72,uf((-.17,.0,.98),(-1,0,0))),(.82,uf((-.30,.02,.95),(-1,-.03,0))),(.92,uf((-.50,.04,.86),(-1,-.15,-.1))),(1.01,uf((-.74,.07,.66),(-.75,-.5,-.5))),(1.1,uf((-.94,.10,.30),(-.3,-.9,-.45))),(1.2,uf((-.98,.04,-.12),(-.0,-1,-.0))),(1.3,uf((-.82,-.12,-.55),(-.1,-.88,.4))),(1.41,uf((-.30,-.42,-.84),(-.45,-.65,.6))),(1.52,uf((.36,-.72,-.48),(-.45,-.35,.8))),(1.62,uf((.64,-.74,-.02),(-.3,-.25,.95))),(1.8,uf((.74,-.65,.14),(-.32,-.42,.8))),(2.1,uf((.76,-.62,.18),(-.35,-.5,.72)))]))
+m.ori('U','chest',K([(0,uf((0,0,1),(-1,0,0))),(.35,uf((-.07,0,1),(-1,0,0))),(.6,uf((-.12,0,1),(-1,.0,0))),(.72,uf((-.22,.0,.97),(-1,-.03,0))),(.82,uf((-.40,.03,.91),(-1,-.12,0))),(.92,uf((-.63,.06,.77),(-.9,-.35,-.3))),(1.01,uf((-.85,.08,.50),(-.5,-.75,-.6))),(1.1,uf((-.98,.08,.10),(-.1,-1,-.25))),(1.2,uf((-.95,-.02,-.30),(.0,-1,.1))),(1.3,uf((-.70,-.20,-.68),(-.2,-.85,.45))),(1.41,uf((-.10,-.55,-.80),(-.5,-.55,.65))),(1.52,uf((.48,-.76,-.28),(-.38,-.2,.9))),(1.62,uf((.68,-.72,.10),(-.25,-.12,.95))),(2.1,uf((.78,-.56,.28),(-.4,-.42,.8)))]),3)
+m.ori('U','head',K([(0,uf((0,0,1),(-1,0,0))),(.72,uf((-.15,.0,.98),(-1,0,0))),(.92,uf((-.5,.05,.86),(-.9,-.25,-.1))),(1.1,uf((-.88,.05,.42),(-.3,-1,.0))),(1.3,uf((-.80,-.35,-.1),(-.35,-.7,.6))),(1.45,uf((-.2,-.75,.05),(-.7,.1,.7))),(1.62,uf((.45,-.60,.66),(-.7,.35,.6))),(2.1,uf((.62,-.50,.6),(-.5,-.1,.8)))]),1.5)
+# footwork: right foot steps out past Uke's left foot, toes turned in; the left sole goes to the front of Uke's right ankle
+m.plant('T','R',0,s0+.30,(-.36,-.12,0),[(0,-8)],[(s0+.12,.0),(s0+.30,.09)])
+m.track('T','footR',K([(.38,(-.38,-.20,.14)),(.46,(-.16,-.33,.14)),(.53,(.02,-.41,.11))]),30)
+m.plant('T','R',s0+.60,3.0,(.17,-.35,0),[(s0+.6,48),(s0+.8,66),(s0+1.0,92),(s0+1.25,130),(s0+1.5,148)],[(s0+.58,.03),(s0+.68,.01)])
+m.plant('T','L',0,s0+.62,(-.33,.13,0),[(0,6),(s0+.62,24)],[(s0+.3,0),(s0+.62,.12)])
+m.track('T','footL',K([(.70,(-.22,.10,.22)),(.77,(.06,.12,.22))]),30)
+AN=h['footR']+np.array([.058,-.008,.055])
+m.sole('T','L',s0+.85,s0+1.05,'shinR',AN,(.97,-.2,.05),w=520)
+m.track('T','footL',K([(1.13,(.32,.0,.24)),(1.22,(.33,-.30,.23)),(1.31,(.28,-.55,.16))]),30)
+m.plant('T','L',s0+1.40,3.0,(.10,-.60,0),[(0,152)],[(s0+1.4,.04),(s0+1.55,0)])
+# Uke: both feet together under him; the left lifts first, the blocked right ankle is the hub
+m.plant('U','L',0,s0+.86,(.33,-.13,0),[(0,180)],[(s0+.6,0),(s0+.74,.05),(s0+.86,.13)])
+m.plant('U','R',0,s0+1.05,(.33,.13,0),[(0,178),(s0+.9,184),(s0+1.05,205)],[(s0+.6,0),(s0+.8,.05),(s0+.95,.11),(s0+1.05,.15)])
+m.track('U','footL',K([(.94,(.62,-.14,.27)),(1.03,(.82,-.08,.58)),(1.12,(.86,.04,.96)),(1.22,(.70,.28,1.34)),(1.33,(.20,.68,1.52)),(1.44,(-.32,.94,1.28)),(1.54,(-.76,1.00,.78)),(1.65,(-1.05,.90,.30)),(1.78,(-1.13,.80,.10)),(2.2,(-1.13,.78,.08))]),38)
+m.track('U','footR',K([(1.10,(.52,.16,.21)),(1.18,(.64,.24,.50)),(1.28,(.52,.50,.95)),(1.40,(.0,.92,1.18)),(1.51,(-.50,1.05,.90)),(1.62,(-.88,1.08,.42)),(1.74,(-1.02,1.03,.12)),(2.2,(-1.02,.98,.09))]),38)
+# grips
+collar=(.055,.085,1.462);cn=(.62,.62,.35);el=h['farmR'];sl=el*.5+h['handR']*.5;sn=un(np.cross(FA['R'],EA['R']));sl2=h['uarmR']*.18+h['farmR']*.82;ua=h['uarmR']*.12+h['farmR']*.88;ul=(.115,.075,1.33)
+m.grip('T','R',0,s0+1.32,'chest',collar,cn,fing=(-.5,.6,.45))
+m.grip('T','L',0,3.1,'farmR',sl,-sn,out=.05,wn=1.2)
+m.grip('T','R',s0+1.76,3.1,'uarmR',sl2,(-.4,-.8,.3),out=.055,wn=1.2)
+m.grip('U','R',0,s0+.68,'chest',ul,(1,.25,.1),fing=(-.2,.6,.7))
+m.grip('U','L',0,s0+1.12,'uarmR',ua,(-.35,-.85,.2),out=.05,wn=1)
+m.own('U','L',s0+1.26,s0+1.38,'chest',(.34,.52,1.52),30)
+# lift and pull: the left hand goes up and out as if drawing Uke onto his toes, round to Tori's left, and down in front
+ARC=[(0,(.02,.19,1.26)),(.25,(.05,.20,1.18)),(.45,(.05,.21,1.20)),(.6,(-.01,.24,1.32)),(.72,(-.11,.26,1.41)),(.82,(-.22,.23,1.43)),(.92,(-.32,.16,1.37)),(1.02,(-.38,.08,1.24)),(1.12,(-.37,.0,1.09)),(1.22,(-.32,-.06,.95)),(1.33,(-.24,-.10,.84)),(1.45,(-.14,-.12,.76)),(1.6,(-.05,-.14,.72)),(1.85,(.0,-.16,.74)),(2.5,(.01,-.17,.76))]
+m.track('T','handL',K(ARC),90,off=PC['L'])
+m.track('U','handL',K([(1.44,(-.66,-.24,.58)),(1.53,(-.64,-.36,.28)),(1.61,(-.62,-.41,.05)),(1.8,(-.60,-.42,.045)),(2.5,(-.56,-.41,.045))]),30)
+PL=[('T','R',s0+.66,2.85),('T','L',s0+1.5,2.85),('U','L',0,s0+.78),('U','R',0,s0+.98)]
+GR=[('U','T','L',0,3.1,sl+sn*.05,.075),('U','T','R',0,s0+1.32,np.array(collar),.06),('U','T','R',s0+1.76,3.1,sl2,.07),('T','U','L',0,s0+1.12,ua,.075),('T','U','R',0,s0+.68,np.array(ul),.06)]
+import cloth
+ramp=lambda t,a,b:float(np.clip((t-a)/(b-a),0,1))
+cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,s0+1.32,s0+1.40)+.75*ramp(t,s0+1.70,s0+1.80))
+cloth.FIST['U']=lambda t:(1-.92*ramp(t,s0+1.12,s0+1.25),1-.62*ramp(t,s0+.74,s0+.88))
+
+=====FILE solve.py=====
+# Finds the motion of two bodies from sparse targets, subject to grips, planted feet, contact and no interpenetration.
+import os;os.environ.setdefault('XLA_FLAGS','--xla_cpu_multi_thread_eigen=true')
+import jax,jax.numpy as jnp,numpy as np,time,sys
+R=np.load('rig.npz',allow_pickle=True);BN=list(R['BN']);H=R['H']
+JN=['pelvis','spine','chest','neck','head']+[b+s for s in'LR'for b in('clav','uarm','farm','hand','thigh','shin','foot','toes')]
+PAR={'pelvis':None,'spine':'pelvis','chest':'spine','neck':'chest','head':'neck'}
+for s in'LR':PAR.update({'clav'+s:'chest','uarm'+s:'clav'+s,'farm'+s:'uarm'+s,'hand'+s:'farm'+s,'thigh'+s:'pelvis','shin'+s:'thigh'+s,'foot'+s:'shin'+s,'toes'+s:'foot'+s})
+JI={n:i for i,n in enumerate(JN)};h={n:H[BN.index(n)] for n in JN};NJ=len(JN)
+un=lambda a:np.asarray(a,float)/np.linalg.norm(a)
+EA={s:un(np.cross(h['farm'+s]-h['uarm'+s],h['hand'+s]-h['farm'+s])) for s in'LR'}   # elbow hinge
+FA={s:un(h['hand'+s]-h['farm'+s]) for s in'LR'};UA={s:un(h['farm'+s]-h['uarm'+s]) for s in'LR'};TA={s:un(h['shin'+s]-h['thigh'+s]) for s in'LR'}
+# hand frame in the rest pose: fingers along the metacarpals, palm normal
+from body import cv,head as MH
+HF={s:un(cv(MH['finger3-1.'+s])-cv(MH['wrist.'+s])) for s in'LR'}
+HP={}
+for s in'LR':
+    a=cv(MH['finger2-1.'+s])-cv(MH['wrist.'+s]);b=cv(MH['finger5-1.'+s])-cv(MH['wrist.'+s]);n=un(np.cross(a,b));HP[s]=n if (n[1]<0)==(s=='L') else -n
+PC={s:h['hand'+s]+HF[s]*.085+HP[s]*.02 for s in'LR'}   # the hollow of the fist
+def Rm(a):
+    t2=jnp.sum(a*a,-1)+1e-12;t=jnp.sqrt(t2);A=jnp.where(t2<1e-8,1-t2/6,jnp.sin(t)/t);B=jnp.where(t2<1e-8,.5,(1-jnp.cos(t))/t2)
+    x,y,z=a[...,0],a[...,1],a[...,2];o=jnp.zeros_like(x);K=jnp.stack([o,-z,y,z,o,-x,-y,x,o],-1).reshape(a.shape[:-1]+(3,3))
+    return jnp.eye(3)+A[...,None,None]*K+B[...,None,None]*(K@K)
+# variables per frame: root pos 3, root rot 3 (on top of the keyed one), then joints
+DOF=[('spine',3),('chest',3),('neck',3),('head',3)]+[(b+s,n) for s in'LR'for b,n in(('clav',3),('uarm',3),('farm',2),('hand',3),('thigh',3),('shin',1),('foot',3),('toes',1))]
+OFF={};o=6
+for n,k in DOF:OFF[n]=(o,k);o+=k
+ND=o
+def fk(q,R0):
+    """q [T,ND], R0 [T,3,3] -> global rotations and positions per joint [T,NJ,..]"""
+    G=[None]*NJ;P=[None]*NJ;PR=[None]*NJ
+    for n in JN:
+        p=PAR[n]
+        if p is None:G[JI[n]]=R0@Rm(q[:,3:6]);P[JI[n]]=q[:,:3];continue
+        a,k=OFF[n];x=q[:,a:a+k];Gp=G[JI[p]];P[JI[n]]=P[JI[p]]+jnp.einsum('tij,j->ti',Gp,h[n]-h[p])
+        s=n[-1];b=n[:-1]
+        if b=='farm':r=Rm(x[:,:1]*EA[s])
+        elif b=='shin':r=Rm(x*jnp.array([0,1.,0]))
+        elif b=='toes':r=Rm(x*jnp.array([0,-1.,0]))
+        elif b=='hand':r=Rm(q[:,OFF['farm'+s][0]+1][:,None]*FA[s])@Rm(x)
+        else:r=Rm(x)
+        G[JI[n]]=Gp@r
+    return jnp.stack(G,1),jnp.stack(P,1)
+def pt(G,P,bone,c):i=JI[bone];return P[:,i]+jnp.einsum('tij,j->ti',G[:,i],jnp.asarray(c)-h[bone])
+def dr(G,bone,d):return jnp.einsum('tij,j->ti',G[:,JI[bone]],jnp.asarray(d))
+CAP=[('pelvis','pelvis',(-.015,-.075,.93),(-.015,.075,.93),.125),('spine','spine',(-.005,-.05,1.08),(-.005,.05,1.08),.118),('chest','chest',(.0,-.075,1.23),(.0,.075,1.23),.122),('uchest','chest',(-.005,-.105,1.36),(-.005,.105,1.36),.098),
+ ('neck','neck',(.02,0,1.49),(.045,0,1.58),.062),('head','head',(.065,0,1.63),(.05,0,1.675),.092)]
+for s in'LR':
+    e=1 if s=='L' else -1
+    CAP+=[('uarm'+s,'uarm'+s,h['uarm'+s],h['farm'+s],.056),('farm'+s,'farm'+s,h['farm'+s],h['hand'+s]-FA[s]*.02,.046),('hand'+s,'hand'+s,h['hand'+s]+HF[s]*.04,h['hand'+s]+HF[s]*.10,.036),
+     ('thigh'+s,'thigh'+s,h['thigh'+s]+TA[s]*.06,h['shin'+s]-TA[s]*.02,.082),('shin'+s,'shin'+s,h['shin'+s]+np.array([0,0,-.03]),h['foot'+s]+np.array([0,0,.05]),.056),('foot'+s,'foot'+s,h['foot'+s]+np.array([-.03,0,-.03]),h['toes'+s]+np.array([.02,0,.0]),.034)]
+CI={c[0]:i for i,c in enumerate(CAP)};CR=jnp.array([c[4] for c in CAP])
+def caps(G,P):return jnp.stack([pt(G,P,c[1],c[2]) for c in CAP],1),jnp.stack([pt(G,P,c[1],c[3]) for c in CAP],1)
+def segd(a,b,c,d):
+    u=b-a;v=d-c;w=a-c;A=(u*u).sum(-1)+1e-9;B=(u*v).sum(-1);C=(v*v).sum(-1)+1e-9;D=(u*w).sum(-1);E=(v*w).sum(-1);den=A*C-B*B
+    s=jnp.clip((B*E-C*D)/(den+1e-7),0,1);t=jnp.clip((B*s+E)/C,0,1);s=jnp.clip((B*t-D)/A,0,1)
+    return jnp.sqrt((((w+s[...,None]*u)-t[...,None]*v)**2).sum(-1)+1e-8)
+SELF=[(a,b) for s in'LR'for o in['LR'.replace(s,'')]for a,b in[('farm'+s,'chest'),('farm'+s,'spine'),('farm'+s,'pelvis'),('farm'+s,'uchest'),('hand'+s,'chest'),('hand'+s,'uchest'),('hand'+s,'spine'),('hand'+s,'pelvis'),('hand'+s,'head'),('hand'+s,'neck'),('farm'+s,'head'),('farm'+s,'neck'),('uarm'+s,'head'),('uarm'+s,'spine'),('uarm'+s,'chest'),('hand'+s,'thigh'+s),('farm'+s,'thigh'+s),('thigh'+s,'spine')]]+[('shinL','shinR'),('thighL','shinR'),('thighR','shinL'),('footL','shinR'),('footR','shinL'),('footL','footR'),('farmL','farmR'),('handL','farmR'),('handR','farmL'),('handL','handR')]
+SA=jnp.array([CI[a] for a,b in SELF]);SB=jnp.array([CI[b] for a,b in SELF]);SR=CR[SA]+CR[SB]-jnp.array([.05 if a[:4]=='uarm' else .035 if a[:5]=='thigh' else .0 for a,b in SELF])
+relu2=lambda x:jnp.maximum(x,0)**2
+def uf(u,f):u=un(u);f=np.asarray(f,float);f=un(f-u*np.dot(u,f));return np.stack([f,np.cross(u,f),u],1)
+def ypr(y,p,r=0):
+    y,p,r=np.radians([y,p,r]);cz,sz,cy,sy,cx,sx=np.cos(y),np.sin(y),np.cos(p),np.sin(p),np.cos(r),np.sin(r)
+    return np.array([[cz,-sz,0],[sz,cz,0],[0,0,1]])@np.array([[cy,0,sy],[0,1,0],[-sy,0,cy]])@np.array([[1,0,0],[0,cx,-sx],[0,sx,cx]])
+from scipy.spatial.transform import Rotation as Ro,RotationSpline,Slerp
+from scipy.interpolate import PchipInterpolator
+class Move:
+    def __init__(s,T,fps=30):s.fps=fps;s.n=int(round(T*fps))+1;s.t=np.arange(s.n)/fps;s.terms=[];s.R={};s.rp={}
+    def rots(s,keys):
+        """keys: [(t,3x3)] -> per-frame matrices, smooth, through the given in-between poses"""
+        k=[(0,keys[0][1])]*int(keys[0][0]>0)+list(keys)+[(s.t[-1]+.01,keys[-1][1])]*int(keys[-1][0]<s.t[-1]);q=Slerp([a for a,_ in k],Ro.from_matrix([b for _,b in k]))(s.t).as_quat()
+        for i in range(1,len(q)):q[i]*=1 if q[i]@q[i-1]>0 else -1
+        from scipy.ndimage import gaussian_filter1d as gf;return Ro.from_quat(gf(q,1.5,axis=0,mode='nearest')).as_matrix()
+    def path(s,keys):k=[(-1,keys[0][1])]+list(keys)+[(s.t[-1]+1,keys[-1][1])];return PchipInterpolator([a for a,_ in k],np.array([b for _,b in k],float))(s.t)
+    def win(s,a,b,r=.05):return np.clip((s.t-a)/r+1,0,1)*np.clip((b-s.t)/r+1,0,1)
+    def near(s,t,r=.045):return np.exp(-((s.t-t)/r)**2)
+    def root(s,c,pos,ori,wp=60,wr=6):s.R[c]=s.rots(ori);s.rp[c]=s.path(pos);s.terms.append(('rootp',c,s.rp[c],wp));s.wr=wr
+    def ori(s,c,bone,keys,w=4):s.terms.append(('ori',c,bone,s.rots(keys),np.full(s.n,w,float)))
+    def pos(s,c,bone,t,p,w=40,off=None,r=.045):s.terms.append(('pos',c,bone,np.array([0. if x is None else x for x in p]),np.array([x is not None for x in p],float),s.near(t,r)*w,h[bone] if off is None else np.asarray(off)))
+    def track(s,c,bone,keys,w=40,off=None):
+        a,b=keys[0][0],keys[-1][0];s.terms.append(('trk',c,bone,s.path(keys),s.win(a,b)*w,h[bone] if off is None else np.asarray(off)))
+    def plant(s,c,side,a,b,ball,yaw,heel=None,w=300):
+        """ball of the foot stays put from a to b; yaw = [(t,deg)], heel = [(t,height)]"""
+        s.terms.append(('plant',c,side,s.win(a,b,.04)*w,np.array(ball),s.path([(t,[np.cos(np.radians(y)),np.sin(np.radians(y)),0]) for t,y in yaw]),s.path([(t,[z]) for t,z in(heel or[(0,0)])])[:,0]))
+    def grip(s,c,side,a,b,bone,c0,n0,w=260,wn=3,fing=None,out=.03,r=.06):s.terms.append(('grip',c,side,s.win(a,b,r)*w,bone,np.asarray(c0,float)+un(n0)*out,un(n0),wn/260,None if fing is None else un(fing)))
+    def own(s,c,side,a,b,bone,p,w=40,part='hand'):s.terms.append(('own',c,side,s.win(a,b,.06)*w,bone,np.asarray(p,float),part))
+    def touch(s,a,b,A,B,gap=.0,w=60):s.terms.append(('touch',s.win(a,b)*w,CI[A],CI[B],gap))
+    def sole(s,c,side,a,b,bone,c0,n0,w=200,wn=.35,r=.05):
+        "the ball of the foot pressed on a point of the partner's body, sole flat against it"
+        s.terms.append(('sole',c,side,s.win(a,b,r)*w,bone,np.asarray(c0,float),un(n0),wn))
+    def loss(s,Q,k=1.,detail=False):
+        FG={c:fk(Q[i],jnp.asarray(s.R[c])) for i,c in enumerate('TU')};L={}
+        def ad(n,x):L[n]=L.get(n,0)+x
+        CP={c:caps(*FG[c]) for c in'TU'}
+        for m in s.terms:
+            if m[0]=='rootp':ad('root',m[3]*((FG[m[1]][1][:,0]-m[2])**2).sum())
+            elif m[0]=='ori':ad('ori',(m[4]*((FG[m[1]][0][:,JI[m[2]]]-m[3])**2).sum((1,2))).sum())
+            elif m[0]=='pos':ad('pos',(m[5]*(((pt(*FG[m[1]],m[2],m[6])-m[3])*m[4])**2).sum(1)).sum())
+            elif m[0]=='trk':ad('pos',(m[4]*((pt(*FG[m[1]],m[2],m[5])-m[3])**2).sum(1)).sum())
+            elif m[0]=='plant':
+                _,c,sd,w,ball,d,hl=m;b=h['toes'+sd]*np.array([1,1,0]);he=h['foot'+sd]*np.array([1,1,0])+np.array([-.045,0,0]);B=pt(*FG[c],'foot'+sd,b);E=pt(*FG[c],'foot'+sd,he);TT=pt(*FG[c],'toes'+sd,h['toes'+sd]*np.array([1,1,0])+np.array([.06,0,0]))
+                ln=float(np.linalg.norm(b-he));hx=jnp.sqrt(jnp.maximum(ln**2-hl**2,1e-6));tE=ball-d*hx[:,None]+jnp.stack([0*hl,0*hl,hl],1)
+                ad('plant',(w*(((B-ball)**2).sum(1)+.6*((E-tE)**2).sum(1)+.6*(TT[:,2])**2)).sum())
+            elif m[0]=='grip':
+                _,c,sd,w,bone,c0,n0,wn,fg=m;o='U' if c=='T' else 'T';X=pt(*FG[o],bone,c0);N=dr(FG[o][0],bone,n0);p=pt(*FG[c],'hand'+sd,PC[sd]);ad('grip',(w*((p-X)**2).sum(1)).sum());ad('gripn',(w*wn*(1+(dr(FG[c][0],'hand'+sd,HP[sd])*N).sum(1))).sum()*.02)
+                if fg is not None:ad('gripn',(w*wn*(1-(dr(FG[c][0],'hand'+sd,HF[sd])*dr(FG[o][0],bone,fg)).sum(1))).sum()*.02)
+            elif m[0]=='sole':
+                _,c,sd,w,bone,c0,n0,wn=m;o='U' if c=='T' else 'T';X=pt(*FG[o],bone,c0);N=dr(FG[o][0],bone,n0);p=pt(*FG[c],'foot'+sd,h['toes'+sd]*np.array([1,1,0])+np.array([-.03,0,.0]));ad('sole',(w*((p-X)**2).sum(1)).sum()+(w*wn*.02*(1-(dr(FG[c][0],'foot'+sd,(0,0,1.))*N).sum(1))).sum())
+            elif m[0]=='own':_,c,sd,w,bone,p0,part=m;ad('pos',(w*((pt(*FG[c],part+sd,PC[sd] if part=='hand' else h[part+sd])-pt(*FG[c],bone,p0))**2).sum(1)).sum())
+            elif m[0]=='touch':
+                _,w,a,b,gap=m;d=segd(CP['T'][0][:,a],CP['T'][1][:,a],CP['U'][0][:,b],CP['U'][1][:,b])-CR[a]-CR[b]-gap;ad('touch',(w*relu2(d)).sum())
+        a0,a1=CP['T'];b0,b1=CP['U'];D=segd(a0[:,:,None],a1[:,:,None],b0[:,None],b1[:,None]);rr=CR[:,None]+CR[None]+.012;ad('hit',2600*k*relu2(rr-D).sum())
+        for c in'TU':
+            G,P=FG[c];x0,x1=CP[c];ad('self',900*k*relu2(SR-segd(x0[:,SA],x1[:,SA],x0[:,SB],x1[:,SB])).sum())
+            fl=CR.at[jnp.array([CI['footL'],CI['footR']])].set(.02);ad('floor',800*k*(relu2(fl-x0[...,2])+relu2(fl-x1[...,2])).sum())
+            for sd in'LR':
+                for bn,off in(('foot',h['foot'+sd]*np.array([1,1,0])+np.array([-.045,0,0])),('toes',h['toes'+sd]*np.array([1,1,0])+np.array([.06,0,0]))):ad('floor',800*k*relu2(-pt(G,P,bn+sd,off)[:,2]).sum())
+            q=Q['TU'.index(c)];g=lambda n:q[:,OFF[n][0]:OFF[n][0]+OFF[n][1]]
+            lim=0
+            for sd in'LR':
+                e=1. if sd=='L' else -1.
+                el=g('farm'+sd);lim+=relu2(-.35-el[:,0]).sum()+relu2(el[:,0]-1.95).sum()+relu2(jnp.abs(el[:,1])-1.3).sum()
+                kn=g('shin'+sd)[:,0];lim+=relu2(.02-kn).sum()*4+relu2(kn-2.4).sum()
+                w3=g('hand'+sd);lim+=.03*(w3**2).sum()+relu2(jnp.abs(w3)-.9).sum();lim+=.6*((w3*FA[sd]).sum(1)**2).sum()
+                cl=g('clav'+sd);lim+=.25*(cl**2).sum()+relu2(jnp.abs(cl)-.45).sum()*4
+                sh=g('uarm'+sd);tw=(sh*UA[sd]).sum(1);lim+=.03*(sh**2).sum()+.12*(tw**2).sum()+relu2(jnp.abs(tw)-1.1).sum()+relu2(jnp.sqrt((sh**2).sum(1)+1e-6)-2.3).sum()
+                th=g('thigh'+sd);lim+=.02*(th**2).sum()+.1*(th[:,2]**2).sum()+relu2(jnp.abs(th[:,2])-.75).sum()+relu2(th[:,1]-.62).sum()*3+relu2(-th[:,1]-2.1).sum()+relu2(jnp.abs(th[:,0])-1.0).sum()
+                an=g('foot'+sd);lim+=.08*(an**2).sum()+relu2(jnp.abs(an)-jnp.array([.45,.85,.45])).sum();to=g('toes'+sd)[:,0];lim+=.05*(to**2).sum()+relu2(-.35-to).sum()+relu2(to-1.0).sum()
+            for n,m_ in(('spine',.5),('chest',.5),('neck',.55),('head',.6)):lim+=.18*(g(n)**2).sum()+relu2(jnp.abs(g(n))-m_).sum()*4
+            ad('lim',12*lim)
+            ad('rootr',s.wr*(q[:,3:6]**2).sum())
+            f=s.fps;v=(P[1:]-P[:-1])*f;ac=(v[1:]-v[:-1])*f;je=(ac[1:]-ac[:-1])*f;ad('smooth',3e-4*(ac**2).sum()+1.8e-6*(je**2).sum());dq=(q[1:]-q[:-1])*f;ad('smooth',6e-4*(dq[:,6:]**2).sum()+2e-6*(((dq[1:]-dq[:-1])*f)[:,3:]**2).sum())
+            # hands and heads are where jitter shows
+            e0=jnp.stack([pt(G,P,'hand'+sd,PC[sd]) for sd in'LR']+[pt(G,P,'head',(.05,0,1.75))],1);j2=jnp.diff(e0,n=2,axis=0)*f*f;ad('smooth',3e-4*(j2**2).sum())
+        tot=sum(L.values());return (tot,L) if detail else tot
+    def solve(s,its=(1500,2500),lr=.03,Q0=None,verbose=True):
+        Q=np.zeros((2,s.n,ND)) if Q0 is None else np.array(Q0)
+        if Q0 is None:
+            for i,c in enumerate('TU'):
+                Q[i,:,:3]=s.rp[c]
+                for sd in'LR':Q[i,:,OFF['shin'+sd][0]]=.25;Q[i,:,OFF['thigh'+sd][0]+1]=-.12;Q[i,:,OFF['farm'+sd][0]]=.9;Q[i,:,OFF['uarm'+sd][0]+1]=-.6
+        Q=jnp.asarray(Q);t0=time.time()
+        for ph,(n,k) in enumerate(zip(its,(.15,1.,1.))):
+            vg=jax.value_and_grad(lambda q:s.loss(q,k))
+            @jax.jit
+            def run(Q,m,v,i0,cnt):
+                def st(c,i):
+                    Q,m,v=c;l,g=vg(Q);m=.9*m+.1*g;v=.995*v+.005*g*g;j=i+1.;lrt=lr*(.2 if ph==2 else 1.)*(.5+.5*jnp.cos(jnp.pi*i/n))*.995+lr*.005
+                    return (Q-lrt*(m/(1-.9**j))/(jnp.sqrt(v/(1-.995**j))+1e-7),m,v),l
+                return jax.lax.scan(st,(Q,m,v),i0+jnp.arange(100.))
+            m=jnp.zeros_like(Q);v=jnp.zeros_like(Q)
+            for i in range(0,n,100):(Q,m,v),l=run(Q,m,v,float(i),100)
+            if verbose:print('phase',ph,'loss',round(float(l[-1]),2),round(time.time()-t0),'s',flush=True)
+        _,L=s.loss(Q,1.,True)
+        if verbose:print({a:round(float(b),2) for a,b in L.items()})
+        return np.asarray(Q)
+    def report(s,Q):
+        FG={c:fk(jnp.asarray(Q[i]),jnp.asarray(s.R[c])) for i,c in enumerate('TU')};CP={c:caps(*FG[c]) for c in'TU'};a0,a1=CP['T'];b0,b1=CP['U']
+        D=np.array(segd(a0[:,:,None],a1[:,:,None],b0[:,None],b1[:,None])-(CR[:,None]+CR[None]));bad=[]
+        for i in range(len(CAP)):
+            for j in range(len(CAP)):
+                m=D[:,i,j].min()
+                if m<-.012:bad.append((round(float(m),3),CAP[i][0],CAP[j][0],round(float(s.t[D[:,i,j].argmin()]),2)))
+        print('overlaps (m):',sorted(bad)[:14])
+        for m in s.terms:
+            if m[0]=='sole':
+                _,c,sd,w,bone,c0,n0,_=m;o='U' if c=='T' else 'T';e=np.linalg.norm(np.array(pt(*FG[c],'foot'+sd,h['toes'+sd]*np.array([1,1,0])+np.array([-.03,0,0]))-pt(*FG[o],bone,c0)),axis=1);on=w>w.max()*.95;print('sole',c+sd,'->',bone,'max',round(float(e[on].max()),3),'at',round(float(s.t[on][e[on].argmax()]),2),'mean',round(float(e[on].mean()),3))
+            if m[0]=='grip':
+                _,c,sd,w,bone,c0,n0,_,_=m;o='U' if c=='T' else 'T';e=np.linalg.norm(np.array(pt(*FG[c],'hand'+sd,PC[sd])-pt(*FG[o],bone,c0)),axis=1);on=w>w.max()*.95;print('grip',c+sd,'->',bone,'max',round(float(e[on].max()),3),'at',round(float(s.t[on][e[on].argmax()]),2))
+    def export(s,Q,path):
+        """global rotation per rig bone, with twist spread along the limbs"""
+        out={}
+        for i,c in enumerate('TU'):
+            G,P=map(np.array,fk(jnp.asarray(Q[i]),jnp.asarray(s.R[c])));A=np.zeros((s.n,len(BN),3,3));X=np.zeros((s.n,len(BN),3));par=[int(p) for p in R['PA']]
+            for j,b in enumerate(BN):
+                if b in JI:A[:,j]=G[:,JI[b]]
+            tw=lambda rel,ax:2*np.arctan2((Ro.from_matrix(rel).as_quat()[:,:3]@ax),Ro.from_matrix(rel).as_quat()[:,3])
+            for sd in'LR':
+                g=lambda n:G[:,JI[n+sd]];wrap=lambda a:(a+np.pi)%(2*np.pi)-np.pi
+                rel=np.einsum('tji,tjk->tik',g('clav'),g('uarm'));a=wrap(tw(rel,UA[sd]));un_=lambda ax,ang:Ro.from_rotvec(ang[:,None]*ax).as_matrix()
+                A[:,BN.index('uarm'+sd)]=g('uarm')@un_(UA[sd],-.6*a);A[:,BN.index('uatw'+sd)]=g('uarm')@un_(UA[sd],-.1*a)
+                pr=np.array(Q[i][:,OFF['farm'+sd][0]+1]);A[:,BN.index('fatw'+sd)]=g('farm')@un_(FA[sd],.6*pr)
+                rel=np.einsum('tij,tik->tjk',G[:,0],g('thigh'));a=wrap(tw(rel,TA[sd]));A[:,BN.index('thigh'+sd)]=g('thigh')@un_(TA[sd],-.55*a);A[:,BN.index('thtw'+sd)]=g('thigh')
+            out[c+'G']=A;out[c+'P']=P[:,0]
+        np.savez(path,fps=s.fps,**out);return out
+
+=====FILE uchimata.py=====
+from solve import *
+m=Move(3.0);s0=.3;K=lambda k:[(a+s0,b) for a,b in k]
+Y=ypr
+m.root('T',K([(0,(-.47,0,.915)),(.16,(-.40,-.01,.90)),(.32,(-.29,0,.88)),(.48,(-.17,.0,.87)),(.64,(-.03,-.02,.85)),(.8,(.07,-.03,.83)),(.96,(.13,-.04,.86)),(1.12,(.20,-.045,.91)),(1.28,(.24,-.05,.93)),(1.9,(.24,-.05,.92)),(2.5,(.16,-.02,.90))]),
+ K([(0,Y(0,3)),(.16,Y(8,4)),(.32,Y(38,4)),(.48,Y(78,4)),(.64,Y(115,7)),(.8,Y(148,16)),(.96,Y(165,33,-5)),(1.12,Y(172,60,-12)),(1.28,Y(177,74,-18)),(1.8,Y(180,72,-17)),(2.15,Y(182,46,-6)),(2.5,Y(182,22,0))]))
+m.ori('T','chest',K([(0,Y(0,4)),(.16,Y(6,5)),(.32,Y(32,5)),(.48,Y(68,3)),(.64,Y(108,6)),(.8,Y(150,26)),(.96,Y(172,46)),(1.12,Y(184,64)),(1.28,Y(190,69)),(1.8,Y(190,64)),(2.5,Y(186,38))]),5)
+m.ori('T','head',K([(0,Y(0,6)),(.32,Y(40,4)),(.48,Y(95,2)),(.64,Y(138,6)),(.8,Y(178,20)),(.96,Y(196,34)),(1.12,Y(200,50)),(1.5,Y(200,72)),(2.5,Y(192,58))]),3)
+m.root('U',K([(0,(.42,0,.92)),(.48,(.395,0,.93)),(.64,(.36,.01,.945)),(.8,(.335,.03,.965)),(.96,(.31,.06,1.0)),(1.12,(.26,.105,1.05)),(1.24,(.21,.16,1.03)),(1.36,(.115,.22,.865)),(1.48,(-.03,.275,.52)),(1.58,(-.17,.31,.22)),(1.7,(-.27,.33,.145)),(2.0,(-.33,.33,.135))]),
+ K([(0,uf((0,0,1),(-1,0,0))),(.48,uf((-.06,0,1),(-1,0,0))),(.64,uf((-.16,0,.98),(-1,0,0))),(.8,uf((-.36,.02,.93),(-1,0,0))),(.96,uf((-.62,0,.78),(-.8,.05,-.6))),(1.12,uf((-.88,-.08,.42),(-.4,.2,-.9))),(1.22,uf((-.93,-.18,-.25),(.15,.48,-.85))),(1.36,uf((-.57,-.67,-.47),(-.3,.70,-.65))),(1.48,uf((-.35,-.9,-.12),(-.85,.35,-.1))),(1.58,uf((-.25,-.96,.04),(-.8,.2,.45))),(1.75,uf((-.15,-.97,.14),(-.85,.1,.5))),(2.1,uf((-.1,-.97,.2),(-.93,.05,.38)))]))
+m.ori('U','chest',K([(0,uf((0,0,1),(-1,0,0))),(.64,uf((-.14,0,.98),(-1,0,0))),(.8,uf((-.42,0,.9),(-1,0,0))),(.96,uf((-.72,-.02,.68),(-.7,.1,-.7))),(1.12,uf((-.95,-.10,.2),(-.2,.3,-.9))),(1.22,uf((-.9,-.24,-.35),(.1,.58,-.8))),(1.36,uf((-.47,-.72,-.5),(-.45,.62,-.6))),(1.48,uf((-.3,-.93,-.1),(-.9,.3,.0))),(1.58,uf((-.25,-.94,.2),(-.85,.2,.4))),(2.1,uf((-.12,-.92,.36),(-.95,.1,.3)))]),3)
+m.ori('U','head',K([(0,uf((0,0,1),(-1,0,0))),(.8,uf((-.25,0,.97),(-1,.1,0))),(1.12,uf((-.85,-.1,.28),(-.5,.35,-.6))),(1.36,uf((-.45,-.6,-.42),(-.75,.55,.0))),(1.58,uf((-.35,-.75,.5),(-.9,.3,.3))),(2.1,uf((-.3,-.75,.6),(-.9,.2,.3)))]),1.5)
+# footwork
+m.plant('T','R',0,s0+.06,(-.33,-.12,0),[(0,-8)]);m.plant('T','L',0,s0+.46,(-.46,.14,0),[(0,14),(s0+.46,40)],[(0,0),(s0+.2,0),(s0+.46,.10)])
+m.plant('T','R',s0+.27,s0+.86,(.06,.035,0),[(s0+.27,42),(s0+.5,75),(s0+.8,135)],[(s0+.27,.03),(s0+.36,.01),(s0+.6,.01),(s0+.86,.06)])
+m.track('T','footL',K([(.5,(-.53,.02,.15)),(.6,(-.30,-.20,.20)),(.7,(.05,-.22,.17))]),30)
+m.plant('T','L',s0+.8,3.1,(.11,-.095,0),[(s0+.8,172),(s0+1.2,182)],[(s0+.8,.06),(s0+.92,.0)])
+m.track('T','footR',K([(.98,(.36,.05,.28)),(1.06,(.66,.09,.50)),(1.14,(.93,.11,.83)),(1.22,(1.06,.12,1.07)),(1.36,(1.07,.12,1.22)),(1.8,(1.07,.13,1.17)),(2.05,(.85,.14,.86)),(2.3,(.45,.18,.25))]),45)
+m.plant('T','R',s0+2.45,3.1,(.17,.22,0),[(0,172)])
+m.plant('U','L',0,s0+1.02,(.31,-.13,0),[(0,180)],[(s0+.55,0),(s0+.8,.05),(s0+1.02,.15)]);m.plant('U','R',0,s0+.94,(.34,.13,0),[(0,176)],[(s0+.5,0),(s0+.75,.06),(s0+.94,.15)])
+m.track('U','footL',K([(1.06,(.58,-.20,.13)),(1.14,(.68,-.25,.19)),(1.24,(.88,-.20,.38)),(1.36,(.92,.04,.60)),(1.52,(.44,.55,.80)),(1.64,(-.2,.95,.62)),(1.8,(-.68,.88,.25)),(1.95,(-.78,.78,.08))]),35)
+m.track('U','footR',K([(1.06,(.62,.27,.45)),(1.16,(.86,.36,.95)),(1.26,(.70,.42,1.42)),(1.36,(.32,.55,1.60)),(1.46,(-.15,.80,1.28)),(1.56,(-.55,.85,.80)),(1.7,(-.88,.72,.55)),(1.9,(-1.02,.58,.30)),(2.1,(-1.05,.5,.12))]),35)
+# grips: Tori's right hand high on the collar, left hand on the sleeve; then both on the sleeve as Uke lands
+collar=(.055,.085,1.462);cn=(.62,.62,.35);el=h['farmR'];sl=el*.5+h['handR']*.5;sn=un(np.cross(FA['R'],EA['R']))
+m.grip('T','R',0,s0+1.18,'chest',collar,cn,fing=(-.5,.6,.45))
+m.grip('T','L',0,3.1,'farmR',sl,-sn,out=.05,wn=1.2)
+m.grip('T','R',s0+1.62,3.1,'uarmR',h['uarmR']*.18+h['farmR']*.82,(-.4,-.8,.3),out=.055,wn=1.2)
+m.grip('U','R',0,s0+.46,'chest',(.115,.075,1.33),(1,.25,.1),fing=(-.2,.6,.7));m.own('U','L',s0+.94,s0+.97,'chest',(.10,.36,1.64),30);m.own('U','L',s0+1.03,s0+1.2,'chest',(.30,.14,1.84),50);m.own('U','L',s0+1.0,s0+1.2,'chest',(.17,.24,1.62),40,'farm')
+m.grip('U','L',0,s0+.80,'uarmR',h['uarmR']*.12+h['farmR']*.88,(-.35,-.85,.2),out=.05,wn=1)
+m.pos('T','farmR',s0+.56,(None,-.30,1.36),20);m.pos('T','farmR',s0+.7,(.10,-.28,1.36),20)
+# the sleeve hand leads the throw: up and out to eye level, round past the face, then down to the left hip in one arc
+ARC=[(.0,(.02,.19,1.26)),(.22,(.05,.24,1.31)),(.40,(-.02,.33,1.41)),(.56,(-.15,.38,1.49)),(.72,(-.31,.36,1.50)),(.88,(-.46,.25,1.41)),(1.0,(-.55,.10,1.26)),(1.1,(-.55,-.08,1.09)),(1.2,(-.45,-.24,.95)),(1.3,(-.27,-.34,.86)),(1.4,(-.09,-.38,.81)),(1.52,(.03,-.36,.80)),(1.8,(.06,-.33,.83)),(2.2,(.02,-.28,.86)),(2.7,(-.02,-.24,.88))]
+m.track('T','handL',K(ARC),110,off=PC['L'])
+m.pos('T','farmL',s0+.62,(-.36,.14,1.42),14);m.pos('T','farmL',s0+.8,(-.47,.04,1.33),14);m.pos('T','farmL',s0+1.5,(.12,-.42,1.02),14)
+m.track('T','handR',K([(1.32,(-.12,.06,1.0)),(1.46,(-.14,.0,.90))]),18)
+m.track('U','handL',K([(1.29,(-.60,.03,.98)),(1.37,(-.62,.0,.70)),(1.46,(-.66,-.02,.36)),(1.55,(-.72,-.04,.05)),(1.9,(-.76,-.06,.045)),(2.6,(-.74,-.06,.045))]),30)
+# Tori's hip and back stay against Uke through the lift
+m.touch(s0+.82,s0+1.2,'pelvis','pelvis');m.touch(s0+.86,s0+1.18,'chest','chest',.01);m.touch(s0+1.0,s0+1.26,'thighR','thighL',.0)
+import cloth
+ramp=lambda t,a,b:float(np.clip((t-a)/(b-a),0,1))
+cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,1.48,1.56)+.75*ramp(t,1.82,1.92))
+cloth.FIST['U']=lambda t:(1-.92*ramp(t,.8,.95),1-.62*ramp(t,1.06,1.18))
+if __name__=="__main__":
+    import sys
+    if 'cloth' in sys.argv:Q=np.load('uchimata_q.npy')
+    else:Q=m.solve((900,2600,800));m.report(Q);from scipy.ndimage import gaussian_filter1d as gf;Q=gf(Q,.8,axis=1,mode='nearest');print('after smoothing');m.report(Q);np.save('uchimata_q.npy',Q)
+    m.export(Q,'uchimata.npz')
+    pass
+    cloth.run('uchimata.npz',[('U','T','L',0,3.1,sl+sn*-.05*-1,.075),('U','T','R',0,s0+1.18,np.array(collar),.06),('U','T','R',s0+1.62,3.1,h['uarmR']*.18+h['farmR']*.82,.07),('T','U','L',0,s0+.80,h['uarmR']*.12+h['farmR']*.88,.075),('T','U','R',0,s0+.46,np.array((.115,.075,1.33)),.06)],out='uchimata_cl.npz')
+
+=====FILE view.html=====
+<body style="margin:0;background:#cfd3d6;font:13px sans-serif"><script src="three.min.js"></script><div id=o></div><script>
+let A,R,S,C,meshes={};const T3=THREE;
+const b64=(s,T)=>{const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return new T(u.buffer)};
+function init(a){A=a;R=new T3.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});R.shadowMap.enabled=true;R.shadowMap.type=T3.PCFSoftShadowMap;R.outputEncoding=T3.sRGBEncoding;R.setClearColor(0xcfd3d6);S=new T3.Scene();C=new T3.PerspectiveCamera(24,1,.1,40);C.up.set(0,0,1);S.add(new T3.HemisphereLight(0xffffff,0x777c85,.65));const l=new T3.DirectionalLight(0xffffff,.75);l.position.set(-1.5,-2.5,4.5);l.castShadow=true;l.shadow.mapSize.set(2048,2048);Object.assign(l.shadow.camera,{left:-2,right:2,top:2,bottom:-2,near:.5,far:9});l.shadow.bias=-.0008;l.shadow.normalBias=.012;S.add(l);
+ const f=new T3.Mesh(new T3.PlaneGeometry(12,12),new T3.MeshStandardMaterial({color:0x9fae93,roughness:1}));f.receiveShadow=true;S.add(f);const g=new T3.GridHelper(12,12,0x7d8b73,0x7d8b73);g.rotation.x=Math.PI/2;g.position.z=.002;S.add(g);
+ for(const c of'TU')for(const p of a.parts){const g=new T3.BufferGeometry();g.setAttribute('position',new T3.BufferAttribute(new Float32Array(p.nv*3),3));g.setIndex(new T3.BufferAttribute(b64(p.idx,Uint16Array),1));const col=p.kind=='skin'?0xb9b4ae:p.kind=='belt'?0x1b1b1e:c=='T'?0xf1f0ec:0x2c56ad;const m=new T3.Mesh(g,new T3.MeshStandardMaterial({color:col,roughness:.85,side:p.kind=='skin'?0:2}));m.castShadow=m.receiveShadow=true;m.frustumCulled=false;S.add(m);meshes[c+p.name]=m}}
+function frame(fr){for(const k in fr){const g=meshes[k].geometry;g.attributes.position.array.set(b64(fr[k],Float32Array));g.attributes.position.needsUpdate=true;g.computeVertexNormals()}}
+function shot(cam,w,h,lab){R.setSize(w,h,false);C.aspect=w/h;C.fov=cam.fov||24;C.updateProjectionMatrix();const a=cam.az*Math.PI/180,e=cam.el*Math.PI/180,d=cam.d,c=cam.c;C.position.set(c[0]+Math.cos(a)*Math.cos(e)*d,c[1]+Math.sin(a)*Math.cos(e)*d,c[2]+Math.sin(e)*d);C.lookAt(...c);R.render(S,C);const v=document.createElement('canvas');v.width=w;v.height=h;const x=v.getContext('2d');x.drawImage(R.domElement,0,0);x.fillStyle='#000';x.font='15px sans-serif';x.fillText(lab,6,16);o.append(v)}
+</script>
+
+=====FILE view.py=====
+import asyncio,base64,numpy as np,sys,json
+from playwright.async_api import async_playwright
+G=np.load('gar.npz');R=np.load('rig.npz',allow_pickle=True);H=R['H'];PA=[int(p) for p in R['PA']]
+PN=[('body','V','skin'),('jacket','J','gi'),('trousers','T','gi'),('lapR','R','gi'),('lapL','L','gi'),('skirt','S','gi'),('belt','E','belt'),('tails','K','belt')]
+def skin(X,W,Gl,P0):
+    n=len(H);P=np.zeros((n,3));P[0]=P0
+    for i in range(1,n):P[i]=P[PA[i]]+Gl[PA[i]]@(H[i]-H[PA[i]])
+    M=np.einsum('vb,bij->vij',W,Gl);t=W@(P-np.einsum('bij,bj->bi',Gl,H));return np.einsum('vij,vj->vi',M,X)+t
+def curl(Gl,c,k=(1,1)):
+    """close the fingers into a gripping fist"""
+    from solve import HF,HP,BN
+    from scipy.spatial.transform import Rotation as Ro
+    Gl=Gl.copy()
+    for si,s in enumerate('LR'):
+        ax=np.cross(HF[s],HP[s])
+        for f in range(1,6):
+            for q in range(1,4):
+                a=(np.radians([0,62,85,60][q]) if f>1 else np.radians([0,18,30,38][q]))*k[si];i=BN.index(f'f{f}{q}{s}');Ax=ax if f>1 else (ax*.55+HF[s]*(-.8 if s=='L' else .8)*0+HP[s]*0+ax*.45);Gl[i]=Gl[PA[i]]@Ro.from_rotvec(Ax/np.linalg.norm(Ax)*a).as_matrix()
+    return Gl
+b=lambda a,t:base64.b64encode(np.asarray(a,t).tobytes()).decode()
+def tri(F):return np.r_[F[:,[0,1,2]],F[:,[0,2,3]]]
+def assets():return {'parts':[{'name':n,'kind':k,'nv':len(G[p+'X']),'idx':b(tri(G[p+'F']),np.uint16)} for n,p,k in PN]}
+def frame(GT,PT,GU,PU,cloth=None,i=0):
+    d={}
+    for c,Gl,P in(('T',GT,PT),('U',GU,PU)):
+        for n,p,k in PN:
+            if cloth is not None and c+n in cloth:d[c+n]=b(cloth[c+n][i],np.float32)
+            else:d[c+n]=b(skin(G[p+'X'],G[p+'W'],Gl,P),np.float32)
+    return d
+async def run(jobs,out,w=420,h=420,cols=5):
+    async with async_playwright() as p:
+        br=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']);pg=await br.new_page(viewport={'width':cols*w,'height':600});pg.on('pageerror',lambda e:print('ERR',e))
+        async def rt(r):
+            f=r.request.url.split('/')[-1]
+            if f in('v','three.min.js'):await r.fulfill(path='view.html' if f=='v' else f)
+            else:await r.abort()
+        await pg.route('**/*',rt);await pg.goto('http://localhost/v');await pg.evaluate("a=>init(a)",assets());await pg.evaluate("o.style.cssText='display:flex;flex-wrap:wrap;width:%dpx'"%(cols*w))
+        for fr,cams,lab in jobs:
+            await pg.evaluate("f=>frame(f)",fr)
+            for c in cams:await pg.evaluate("([c,w,h,l])=>shot(c,w,h,l)",[c,w,h,lab])
+        await pg.screenshot(path=out,type='jpeg',quality=85,full_page=True);await br.close()
+if __name__=='__main__':
+    if sys.argv[1]=='rest':
+        I=np.repeat(np.eye(3)[None],57,0);I2=curl(I,0);fr=frame(I,np.array([0,-.0,.93]),I2,np.array([0,1.2,.93]))
+        asyncio.run(run([(fr,[dict(az=a,el=8,d=5.6,c=[0,.6,.9]) for a in(0,60,180)]+[dict(az=20,el=10,d=2.4,c=[0,0,1.25]),dict(az=-10,el=10,d=2.4,c=[0,1.2,1.2])],'rest')],'rest.jpg',620,620,3))
+    else:
+        import importlib,cloth;importlib.import_module(sys.argv[1]);FF=cloth.FIST;d=np.load(sys.argv[1]+'.npz');cl=dict(np.load(sys.argv[4])) if len(sys.argv)>4 and sys.argv[4] else None;ts=eval(sys.argv[2]);fps=float(d['fps']);cams=eval(sys.argv[3]) if len(sys.argv)>3 and sys.argv[3] else [dict(az=-90,el=6,d=5.2,c=[-.1,0,.8])];jobs=[]
+        for t in ts:i=int(round(t*fps));jobs.append((frame(curl(d['TG'][i],0,FF['T'](t)),d['TP'][i],curl(d['UG'][i],0,FF['U'](t)),d['UP'][i],cl,i),cams,f'{t:.2f}'))
+        asyncio.run(run(jobs,sys.argv[1]+'.jpg',*(eval(sys.argv[5]) if len(sys.argv)>5 else (400,380,5))))
