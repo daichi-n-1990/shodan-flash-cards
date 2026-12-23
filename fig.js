@@ -183,7 +183,32 @@ const CLIPS={
  {t:1.14,say:"Step in and turn, then set your bent right leg across the front of Uke's right leg, knee pointing out.",ring:['T','shinR',[.0,-.17,.36],0.18]},
  {t:1.34,say:"Spring the leg and hip up together. At the same time let go of the collar and swing your right arm over Uke's right arm.",ring:['T','handR',[.27,-.505,1.045],0.13]},
  {t:1.56,say:"Clamp Uke's arm under your armpit and keep turning to the left, reaching your right hand down towards the mat.",ring:['T','farmR',[.03,-.36,1.2],0.15]},
- {t:2.0,say:"Roll down with Uke, still holding the arm. You land with your back across Uke's chest, so go down with control in training.",ring:['T','chest',[-.1,0,1.25],0.2]}]}};
+ {t:2.0,say:"Roll down with Uke, still holding the arm. You land with your back across Uke's chest, so go down with control in training.",ring:['T','chest',[-.1,0,1.25],0.2]}]},
+'soto-makikomi':{dur:3.3,key:1.24,az:104,el:10,dist:4.7,mid:[-.05,.12,.68],steps:[
+ {t:0.98,say:"Step in with your right foot and turn. Let go of the collar and swing your right arm up and over Uke's right arm.",ring:['T','handR',[.27,-.505,1.045],0.13]},
+ {t:1.22,look:[50, 2],say:"Clamp that arm tight under your armpit, with your back against Uke's chest. The sleeve hand keeps pulling.",ring:['T','farmR',[.03,-.36,1.2],0.15]},
+ {t:1.5,say:"Sink your hips low and keep turning to the left, so Uke rolls up on to your back.",ring:['T','pelvis',[-.02,0,.92],0.21]},
+ {t:2.1,say:"Roll down to the mat with the arm still clamped. You land across Uke's chest, so go down with control in training.",ring:['T','chest',[-.1,0,1.25],0.2]}]},
+'uki-waza':{dur:3.1,key:1.3,az:98,el:11,dist:5.2,mid:[-.6,.2,.6],steps:[
+ {t:0.64,say:"Pull Uke to the right front corner, so all the weight goes on to the right foot.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],0.36,0.92]},
+ {t:0.98,say:"Stretch your left leg out and set it against the outside of Uke's right foot, so that foot can't step.",ring:['T','footL',[.09,.2,.03],0.17]},
+ {t:1.26,say:"Fall on to your left side and keep pulling to the corner. Your leg blocks the foot, and Uke tips over it.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],0.7,1.5]},
+ {t:1.66,say:"Follow through with both hands. Uke turns over above you and lands on the back, beyond your head.",ring:['T','handL',[.27,.505,1.045],.11]}]},
+'yoko-wakare':{dur:3.1,key:1.36,az:84,el:11,dist:5.2,mid:[-.62,.0,.58],steps:[
+ {t:0.62,say:"Pull Uke forward on to the toes with both hands.",ring:['T','handL',[.27,.505,1.045],.11]},
+ {t:0.94,say:"Slide both feet out in front of Uke's right foot, legs together, and keep your body straight like a plank.",ring:['T','footR',[.09,-.2,.03],0.19]},
+ {t:1.3,say:"Fall back across the front of Uke, still pulling hard. Uke has nothing to step on to and tips over you.",ring:['T','chest',[.1,0,1.2],0.2]},
+ {t:1.64,say:"Keep pulling. Uke rolls over your body and lands on the back, beyond your head.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],0.86,1.8]}]},
+'yoko-guruma':{dur:3.3,key:1.6,az:196,el:10,dist:5.0,mid:[.1,-.45,.7],steps:[
+ {t:0.94,look:[104, 0],say:"Uke turns in to attack. Drop your hips and hug Uke, left arm round the back and right hand on the belly.",ring:['T','handR',[.27,-.505,1.045],0.13]},
+ {t:1.14,look:[104, 0],say:"Uke bends forward so you can't lift. Don't fight it. Use that forward bend.",ring:['U','chest',[.1,0,1.3],0.2]},
+ {t:1.46,look:[150, 2],say:"Swing round in front of Uke and slide your right leg in between Uke's legs.",ring:['T','footR',[.09,-.2,.03],0.17]},
+ {t:1.74,say:"Drop to your side underneath, still hugging tight. Uke wheels over you and lands on the back.",ring:['T','chest',[.1,0,1.25],0.2]}]},
+'yoko-gake':{dur:3.1,key:1.2,az:-32,el:10,dist:4.7,mid:[.02,.24,.66],steps:[
+ {t:0.72,look:[-46, 0],say:"Draw Uke up on to the toes and tip Uke straight over to the right side.",ring:['T','handL',[.27,.505,1.045],.11]},
+ {t:0.98,look:[-46, 0],say:"Put your left sole against the outside of Uke's right ankle. Your little toe stays close to the mat.",ring:['T','footL',[.09,.2,.03],0.17]},
+ {t:1.2,say:"Sweep the foot across and let yourself fall to your left, so your whole weight pulls Uke down.",ring:['T','footL',[.09,.2,.03],0.17],arrow:['T','footL',[.09,.2,.03],[.02,-.34,.12]]},
+ {t:1.5,look:[16, 12],say:"Land on your left side next to Uke. Keep hold of the sleeve, so Uke comes down flat on the back.",ring:['T','handL',[.27,.505,1.045],.11]}]}};
 const raw=(s,T)=>{const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return new T(u.buffer)};
 let G,V,R,scene,cam,sun,body=null,wait=null,men={},clips={};
 const get=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u);return r.json()});

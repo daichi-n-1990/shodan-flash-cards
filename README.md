@@ -2,14 +2,7 @@
 
 Flash cards for the 60 judo techniques on the Judo Canada Shodan grading list. Each card has the name read aloud, the meaning, how the technique works, what it gets confused with, and an animation you can slow down and turn. There is also an examiner mode for two training partners, and a searchable list.
 
-Thirty-six throws have detailed 3D figures so far:
-
-- **Hand throws:** all seven
-- **Hip throws:** all nine
-- **Foot and leg throws:** all fourteen
-- **Sacrifice throws:** tomoe-nage, sumi-gaeshi, ura-nage, yoko-otoshi, tani-otoshi and hane-makikomi
-
-The other five throws and the 19 ground techniques use simple figures.
+All 41 throws have detailed 3D figures. The 19 ground techniques (holds, strangles and armlocks) use simple figures.
 
 ## Use it
 
