@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Shodan flash cards</title>
-<meta name="claude:search" content="Flash cards for learning the Japanese names of the 60 judo techniques on the Judo Canada Shodan grading list. Each card says a name aloud; flip it for the meaning, how the technique works and what it gets confused with. An examiner mode calls names on a timer for two training partners to demonstrate. Also has a searchable list and a word decoder. Quiet neutral cards with large black lettering and one accent colour; a judo terminology study guide.">
+<meta name="description" content="Flash cards for learning the Japanese names of the 60 judo techniques on the Judo Canada Shodan grading list. Each card says a name aloud; flip it for the meaning, how the technique works and what it gets confused with. An examiner mode calls names on a timer for two training partners to demonstrate. Every card plays a 3D animation of two figures doing the technique, with slow motion. Also has a searchable list and a word decoder. Quiet neutral cards, one accent colour; a judo terminology study guide.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
 <style>
@@ -48,12 +48,22 @@ details{border-top:1px solid var(--line)}summary{cursor:pointer;display:grid;gri
 .det{display:grid;gap:12px;padding:2px 0 20px}
 .words{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:20px}.words button{text-align:left;line-height:1.35;padding:12px 14px;background:var(--card);color:var(--cink)}.words b{display:block;font-size:19px;font-weight:900}.words span{font-weight:500;color:var(--csoft);font-size:15px}
 dialog{border:1px solid var(--line);border-radius:18px;padding:22px;width:min(420px,calc(100vw - 32px));background:var(--card);color:var(--cink)}dialog::backdrop{background:rgb(0 0 0/.55)}dialog label{display:block;margin:14px 0}
+.pl{display:grid;gap:8px}.st{position:relative;background:light-dark(#e9e9e6,#41413e);border-radius:12px;overflow:hidden;aspect-ratio:4/3;max-height:min(52vh,460px);width:100%}
+.st canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:pan-y}.st span{position:absolute;left:12px;bottom:8px;font-size:14px;color:var(--soft);pointer-events:none}.fx span{color:#26332d}.fx .cap{background:rgb(255 255 255/.85)!important;color:#26332d!important}.st .cap{top:8px;left:8px;bottom:auto;padding:2px 10px;border-radius:8px;background:var(--card);color:var(--ink);font-weight:700}
+.pc{display:flex;gap:6px;align-items:center}.pc button{padding:6px 12px;font-size:14px}.pc .pp{min-width:70px}.pc [aria-pressed=true]{background:var(--btn);border-color:var(--btn);color:var(--btnk)}
+.how{display:grid;gap:4px;margin:2px 0 0;padding:0;list-style:none}.how button{width:100%;text-align:left;display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:8px 10px;border-color:transparent;font-weight:500;font-size:15px;line-height:1.35}.how button::before{content:attr(data-n);display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--chip);font-weight:900;font-size:14px}.how [aria-current=step]{border-color:var(--acc)}.how [aria-current=step]::before{background:var(--acc);color:var(--bg)}
+.pc input{flex:1 1 60px;padding:0;border:0;background:none;accent-color:var(--acc);min-height:44px;margin:0}
+.bk{display:grid;gap:16px}.bk>div{display:grid;gap:16px;align-content:start}
+@media(min-width:760px){.bk.has{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:start}}
+@media(min-width:760px){.bk.has:has(.fx){grid-template-columns:minmax(0,1fr)}.bk .fx{max-height:min(64vh,580px)}.bk .how{grid-template-columns:1fr 1fr}}
+.cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:16px}.cmp p{font-weight:900;margin-bottom:6px}.det .clip{max-width:520px}
 </style></head><body>
 <header id="hd"><div class="in"><div class="top"><h1>Shodan flash cards</h1><div class="who row" id="who" role="group" aria-label="Who is studying"></div></div>
 <nav aria-label="Sections"><button data-tab="cards">Cards</button><button data-tab="exam">Examiner</button><button data-tab="list">All 60</button><button data-tab="words">Words</button></nav></div></header>
 <div id="note" role="status"></div>
 <main id="main"><p class="in" style="padding-block:40px">Loading your cards…</p></main>
 <dialog id="dlg" aria-labelledby="dt"><h2 id="dt">Names</h2><label>First judoka<input id="na" maxlength="30"></label><label>Second judoka<input id="nb" maxlength="30"></label><div class="row"><button class="go" id="nsave">Save names</button><button id="nx">Cancel</button></div></dialog>
+<script src="three.min.js" defer></script><script src="fig.js" defer></script><script src="moves.js" defer onload="window.dispatchEvent(new Event('moves'))"></script>
 <script src="voice.js" async onerror="window.VOICE_ERR=1"></script>
 <script>
 {
@@ -133,14 +143,14 @@ const T=Object.entries(RAW).flatMap(([g,[,r]])=>r.trim().split('\n').map(l=>{con
 const BY=Object.fromEntries(T.map(t=>[t.id,t]));
 const DECK=[['all','All 60',()=>1],['throws','Throws',t=>/^(Te|Koshi|Ashi|Ma|Yoko)/.test(t.g)],['te','Te-waza',t=>t.g=='Te-waza'],['koshi','Koshi-waza',t=>t.g=='Koshi-waza'],['ashi','Ashi-waza',t=>t.g=='Ashi-waza'],['sutemi','Sutemi-waza',t=>/sutemi/.test(t.g)],['osae','Holds',t=>t.g=='Osae-waza'],['shime','Strangles',t=>t.g=='Shime-waza'],['kan','Armlocks',t=>t.g=='Kansetsu-waza']];
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-let S={p:'a',tab:'cards',deck:'all',dir:'name',q:null,ix:0,open:false,again:[],xd:'mock',sec:20,word:'',find:''};
+let S={p:'a',tab:'cards',deck:'all',dir:'name',q:null,ix:0,open:false,again:[],xd:'mock',sec:20,word:'',find:'',rate:1,cmp:false};
 let setup={},prog={},db=null,ready=false,X=null,tick=0,tts=null,ja=null,chain=Promise.resolve();
 const nm=p=>setup[p]||(p=='a'?'Judoka 1':'Judoka 2'),K=()=>prog[S.p]?.k||{},lv=id=>{const n=K()[id];return typeof n=='number'?n:-1};
 const deck=d=>T.filter(DECK.find(x=>x[0]==d)[2]);
 const shuf=a=>{a=[...a];for(let i=a.length;i>1;){const j=Math.random()*i--|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 let nt=0;const say=(m,keep)=>{clearTimeout(nt);$('note').textContent=m;if(m&&!keep)nt=setTimeout(()=>$('note').textContent='',6000)};
 const btn=(on,attr,txt)=>`<button type="button" aria-pressed="${!!on}" ${attr}>${txt}</button>`;
-const put=(path,data)=>{if(db)chain=chain.then(()=>db.doc(path).set(data)).catch(()=>say('Not saved. Check your connection, or ask for edit access to this page.'))};
+const put=(path,data)=>{if(db)chain=chain.then(()=>db.doc(path).set(data)).catch(()=>say(window.claude?'Not saved. Check your connection, or ask for edit access to this page.':'Not saved. This browser is blocking storage, or it is full.'))};
 
 // voice: the device's Japanese voice first, then Claude's
 const pickVoice=()=>{try{ja=speechSynthesis.getVoices().find(v=>/^ja/i.test(v.lang))||null}catch{ja=null}};
@@ -164,24 +174,58 @@ const parts=t=>`<div class="parts">${t.p.map(([a,w])=>`<span><b>${a}</b>${W[w]}<
 const mix=t=>t.mix?`<p class="mix"><b>Don't mix up:</b> ${t.mix}</p>`:'';
 const decks=(cur,attr,extra='')=>`<div class="row seg decks">${extra}${DECK.map(([k,l])=>btn(k==cur,`${attr}="${k}"`,l)).join('')}</div>`;
 
+// the animated figures (moves.js draws them): play, scrub, slow down, drag to turn
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches,RATES=[[1,'1×'],[.5,'½×'],[.25,'¼×']];let turned=false;
+const slot=id=>`<div class="clip" data-clip="${id}"></div>`;
+const rival=t=>BY[(t.mix.match(/^([\w-]+):/)?.[1]||'').toLowerCase()];
+const seen=new IntersectionObserver(es=>es.forEach(e=>{e.target.vis=e.isIntersecting}));
+function player(id){
+  const E=window.FIG?.has(id)?FIG:MOVES,fig=E!=MOVES,steps=fig?FIG.steps(id):[],D=E.dur(id),el=document.createElement('div');el.className='pl';el.key=id;
+  el.innerHTML=`<div class="st${fig?' fx':''}"><canvas role="img" aria-label="Animation of the technique"></canvas>${E.cap(id)?`<span class="cap">${E.cap(id)}</span>`:''}${turned?'':'<span class="tip">Drag to turn</span>'}</div><div class="pc"><button type="button" class="pp"></button><input type="range" min="0" max="${D}" step="any" aria-label="Move through the technique">${RATES.map(([n,l])=>`<button type="button" data-rate="${n}" aria-label="Speed ${l}" aria-pressed="${S.rate==n}">${l}</button>`).join('')}</div>${steps.length?`<ol class="how">${steps.map((x,i)=>`<li><button type="button" data-n="${i+1}">${esc(x.say)}</button></li>`).join('')}</ol>`:''}`;
+  const cv=el.querySelector('canvas'),pp=el.querySelector('.pp'),bar=el.querySelector('.pc input'),how=[...el.querySelectorAll('.how button')],view={az:0,el:0};let t=still?E.key(id):0,on=!still,run=false,last=0,old='',ok=!fig,mark=-1,hold=0,slow=false;const swing=[0,0];
+  const set=v=>{on=v;pp.textContent=on?'Pause':'Play';if(on&&hold<=0)mark=-1};set(on);seen.observe(cv);cv.vis=true;
+  // the step that is under way, for the list below the picture
+  const cur=()=>{if(mark>=0)return mark;let k=-1;steps.forEach((x,i)=>{if(t>=x.t-.24)k=i});return t>(steps.at(-1)?.t||0)+.6?-1:k};
+  const lit=()=>{const k=cur();how.forEach((b,i)=>i==k?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current'))};
+  const fail=m=>{run=false;el.innerHTML=`<p class="small">${m}</p>`};
+  if(fig){const n=document.createElement('span');n.className='cap';n.textContent='Loading…';cv.after(n);FIG.load(id).then(()=>{ok=true;n.remove();old=''}).catch(()=>fail('The animation didn\'t load. Check your connection and reopen the card.'))}
+  const paint=()=>{const q=Math.min(2,devicePixelRatio||1),w=Math.round(cv.clientWidth*q),h=Math.round(cv.clientHeight*q);if(!w||!h||!ok)return;const eye={az:view.az+swing[0],el:view.el+swing[1]},k=[w,h,t,eye.az,eye.el,mark].join();if(k==old)return;old=k;if(cv.width!=w||cv.height!=h){cv.width=w;cv.height=h}
+    try{E.draw(cv,id,t,eye,mark)}catch(e){fail('This device can\'t draw the animation.')}};
+  const step=n=>{if(!el.isConnected){run=false;return}const dt=Math.min(.1,(n-last)/1000);last=n;
+    if(cv.vis){if(on&&ok){if(hold>0){hold-=dt;if(hold<=0)mark=-1}else{const was=t;t+=dt*S.rate;
+      // every second time round it stops at each step and shows what to look at
+      const k=slow?steps.findIndex(x=>was<x.t&&t>=x.t):-1;if(k>=0){t=steps[k].t;mark=k;hold=steps[k].look?3:2.4}
+      if(t>=D){t=0;slow=!slow}}bar.value=t}// swing round to the side where a step shows best, unless the viewer has turned the picture
+      const w=mark>=0&&!view.az&&!view.el&&steps[mark].look||[0,0],f=still?1:1-Math.exp(-dt*7);for(const j of[0,1]){swing[j]+=(w[j]-swing[j])*f;if(Math.abs(w[j]-swing[j])<.05)swing[j]=w[j]}lit();paint()}if(run)requestAnimationFrame(step)};
+  el.go=()=>{if(run)return;run=true;old='';last=performance.now();requestAnimationFrame(step)};
+  bar.value=t;pp.onclick=()=>set(!on);bar.oninput=()=>{hold=0;mark=-1;set(false);t=+bar.value};
+  how.forEach((b,i)=>b.onclick=()=>{hold=0;set(false);t=steps[i].t;bar.value=t;mark=i});
+  let d=null,moved=0;cv.onpointerdown=e=>{d=[e.clientX,e.clientY];moved=0;try{cv.setPointerCapture(e.pointerId)}catch{}};
+  cv.onpointermove=e=>{if(!d)return;const x=e.clientX-d[0],y=e.clientY-d[1];d=[e.clientX,e.clientY];moved+=Math.abs(x)+Math.abs(y);view.az-=x*.6;view.el=Math.max(-40,Math.min(76,view.el+y*.4));if(moved>8&&!turned){turned=true;document.querySelectorAll('.tip').forEach(p=>p.remove())}};
+  cv.onpointerup=()=>{if(d&&moved<6)set(!on);d=null};cv.onpointercancel=()=>d=null;return el}
+// players already on screen move into the new markup, so a redraw doesn't restart them
+const live=()=>new Map([...document.querySelectorAll('#main .clip>.pl')].map(e=>[e.key,e]));
+function fill(old=live()){if(!window.MOVES)return;document.querySelectorAll('#main .clip').forEach(s=>{const id=s.dataset.clip,dt=s.closest('details');if(dt&&!dt.open)return s.replaceChildren();if(s.firstChild)return;const e=old.get(id)||player(id);old.delete(id);s.append(e);e.go()})}
+window.addEventListener('moves',()=>{if(ready)fill()});document.addEventListener('toggle',e=>{if(e.target.matches?.('#main details'))fill()},true);
+
 function round(only){
   const r=id=>{const n=lv(id);return n==0?0:n<0?1:n+1},pool=only||deck(S.deck).map(t=>t.id);
   S.q=only?shuf(only):shuf(pool).sort((a,b)=>r(a)-r(b)).slice(0,10);S.ix=0;S.open=false;S.again=[]}
 function cardsView(){
   if(!S.q)round();
-  const d=deck(S.deck),kn=d.filter(t=>lv(t.id)>1).length,t=BY[S.q[S.ix]];let c;
+  const d=deck(S.deck),kn=d.filter(t=>lv(t.id)>1).length,t=BY[S.q[S.ix]],o=t&&rival(t);let c;
   if(!t)c=`<div class="card"><div class="big">Round done</div><p class="do">${S.again.length?'To go over: '+S.again.map(i=>BY[i].n).join(', '):'You knew every card in this round.'}</p></div><div class="row ctl"><button type="button" class="go" id="more">Next 10</button>${S.again.length?'<button type="button" id="miss">Repeat missed</button>':''}</div>`;
-  else if(!S.open)c=`<div class="card">${S.dir=='name'?`<div class="big">${t.n}</div><p class="ja" lang="ja">${t.kj}</p>`:`<p class="en">${t.en}</p><p class="do">${t.d}</p>`}</div><div class="row ctl"><button type="button" class="go" id="flip">${S.dir=='name'?'Show technique':'Show name'}</button>${S.dir=='name'?hear(t.id):''}</div>`;
-  else c=`<div class="card back"><div><div class="big">${t.n}</div><p class="ja"><span lang="ja">${t.kj}</span>, ${RAW[t.g][0]}</p></div><p class="en">${t.en}</p>${parts(t)}<p class="do">${t.d}</p>${mix(t)}<div class="row">${hear(t.id)}${yt(t)}</div></div><div class="row ctl"><button type="button" class="go" id="yes">Knew it</button><button type="button" id="no">Missed it</button></div>`;
+  else if(!S.open)c=`<div class="card">${S.dir=='name'?`<div class="big">${t.n}</div><p class="ja" lang="ja">${t.kj}</p>`:`<div class="bk has">${slot(t.id)}<div><p class="en">${t.en}</p><p class="do">${t.d}</p></div></div>`}</div><div class="row ctl"><button type="button" class="go" id="flip">${S.dir=='name'?'Show technique':'Show name'}</button>${S.dir=='name'?hear(t.id):''}</div>`;
+  else c=`<div class="card back"><div><div class="big">${t.n}</div><p class="ja"><span lang="ja">${t.kj}</span>, ${RAW[t.g][0]}</p></div>${o&&S.cmp?`<div class="cmp">${[t,o].map(x=>`<div><p>${x.n}</p>${slot(x.id)}</div>`).join('')}</div>`:''}<div class="bk${o&&S.cmp?'':' has'}">${o&&S.cmp?'':slot(t.id)}<div><p class="en">${t.en}</p>${parts(t)}<p class="do">${t.d}</p>${mix(t)}${o?`<div><button type="button" id="cmpb" aria-pressed="${S.cmp}">${S.cmp?'Stop comparing':'Compare with '+o.n}</button></div>`:''}<div class="row">${hear(t.id)}${yt(t)}</div></div></div></div><div class="row ctl"><button type="button" class="go" id="yes">Knew it</button><button type="button" id="no">Missed it</button></div>`;
   return `<section class="mat"><div class="in">${decks(S.deck,'data-deck')}<p style="margin-top:16px"><b>${esc(nm(S.p))} knows ${kn} of ${d.length}</b>${t?`, card ${S.ix+1} of ${S.q.length}`:''}</p><div class="bar" style="margin-bottom:0"><i style="width:${kn/d.length*100}%"></i></div>${c}
-  <div class="row seg" style="margin-top:22px">${btn(S.dir=='name','data-dir="name"','Name first')}${btn(S.dir!='name','data-dir="desc"','Technique first')}</div><p class="small" style="margin-top:8px">Name first matches the exam: stand up and show the technique before you flip the card. A card counts as known after two right answers in a row, and missed cards come back first. No sound? Turn up the volume and switch off silent mode.</p></div></section>`}
+  <div class="row seg" style="margin-top:22px">${btn(S.dir=='name','data-dir="name"','Name first')}${btn(S.dir!='name','data-dir="desc"','Technique first')}</div><p class="small" style="margin-top:8px">Name first matches the exam: stand up and show the technique before you flip the card. A card counts as known after two right answers in a row, and missed cards come back first. In the animations Tori wears white and red marks the part that does the work, or the arm being locked. They are simplified, so check fine details against the video. No sound? Turn up the volume and switch off silent mode.</p></div></section>`}
 
 const LEN=[10,20,30,45];
 function examList(){if(S.xd!='mock')return shuf(deck(S.xd)).map(t=>t.id);const k=(d,n)=>shuf(deck(d)).slice(0,n).map(t=>t.id);return[...k('throws',8),...k('osae',3),...k('shime',3),...k('kan',3)]}
 function examView(){let b;
   if(!X)b=`<h2>What should the examiner call?</h2><div style="margin:12px 0 22px">${decks(S.xd,'data-xd',btn(S.xd=='mock','data-xd="mock"','Mock exam'))}</div><h2>Time for each technique</h2><div class="row seg" style="margin:12px 0 22px">${LEN.map(n=>btn(S.sec==n,`data-sec="${n}"`,n+' seconds')).join('')}</div><p class="do">${S.xd=='mock'?'17 names at random, as many as the Shodan exam asks for: 8 throws, 3 holds, 3 strangles, 3 armlocks.':`${deck(S.xd).length} names in random order.`} ${canSpeak()?'Put the phone beside the mat with the volume up and silent mode off. Each name is called, then the next one follows by itself.':'This device has no voice available, so one of you reads each name aloud.'}</p><div class="row ctl" style="margin-top:18px"><button type="button" class="go" id="xgo">Start calling</button></div>`;
   else if(X.ix>=X.l.length)b=`<div class="card"><div class="big">Yame!</div><p class="do">All ${X.l.length} called: ${X.l.map(i=>BY[i].n).join(', ')}.</p></div><div class="row ctl"><button type="button" class="go" id="xagain">Call a new set</button><button type="button" id="xend">Change settings</button></div>`;
-  else{const t=BY[X.l[X.ix]];b=`<p><b>${X.ix+1} of ${X.l.length}</b></p><div class="bar" style="margin-bottom:0"><i id="xb" style="width:${X.left/S.sec*100}%"></i></div><div class="card"><div class="big">${t.n}</div><p class="ja" lang="ja">${t.kj}</p>${X.show?`<p class="en">${t.en}</p><p class="do">${t.d}</p>${mix(t)}`:''}</div><div class="row ctl"><button type="button" class="go" id="xp">${X.on?'Pause':'Resume'}</button><button type="button" id="xs">${X.show?'Hide':'Show'} technique</button>${hear(t.id,'Say again')}<button type="button" id="xn">Next</button><button type="button" id="xend">Stop</button></div>`}
+  else{const t=BY[X.l[X.ix]];b=`<p><b>${X.ix+1} of ${X.l.length}</b></p><div class="bar" style="margin-bottom:0"><i id="xb" style="width:${X.left/S.sec*100}%"></i></div><div class="card"><div class="big">${t.n}</div><p class="ja" lang="ja">${t.kj}</p>${X.show?`${slot(t.id)}<p class="en">${t.en}</p><p class="do">${t.d}</p>${mix(t)}`:''}</div><div class="row ctl"><button type="button" class="go" id="xp">${X.on?'Pause':'Resume'}</button><button type="button" id="xs">${X.show?'Hide':'Show'} technique</button>${hear(t.id,'Say again')}<button type="button" id="xn">Next</button><button type="button" id="xend">Stop</button></div>`}
   return `<section class="mat"><div class="in">${b}</div></section>`}
 function xrun(){clearInterval(tick);let at=Date.now();if(X?.on)tick=setInterval(()=>{const n=Date.now();X.left-=(n-at)/1000;at=n;if(X.left<=0)return xnext();if($('xb'))$('xb').style.width=X.left/S.sec*100+'%'},200)}
 function xnext(){X.ix++;X.left=S.sec;X.show=false;const t=BY[X.l[X.ix]];if(!t){X.on=false}render();xrun();if(t)speak(t)}
@@ -189,7 +233,7 @@ function xstart(){X={l:examList(),ix:-1,left:S.sec,on:true,show:false};xnext()}
 
 const rows=()=>{const f=S.find.toLowerCase().replace(/[\s-]/g,'');
   return Object.entries(RAW).map(([g,[gd]])=>{const l=T.filter(t=>t.g==g&&(!S.word||t.p.some(p=>p[1]==S.word))&&(!f||(t.n+t.en+t.kj+t.kana).toLowerCase().replace(/[\s-]/g,'').includes(f)));
-    return l.length?`<h2 class="grp">${g}, <span class="soft">${gd}</span></h2>${l.map(t=>{const n=lv(t.id);return `<details><summary><b>${t.n}</b><span>${t.en}</span><span class="dot ${n>1?'k':n>=0?'l':''}" role="img" aria-label="${n>1?'Known':n>=0?'Learning':'Not studied'}"></span></summary><div class="det"><p class="soft" lang="ja">${t.kj} ${t.kana}</p>${parts(t)}<p>${t.d}</p>${mix(t)}<div class="row">${hear(t.id)}${yt(t)}</div></div></details>`}).join('')}`:''}).join('')||'<p style="margin-top:20px">No technique matches that. Try part of the name, such as "guruma".</p>'};
+    return l.length?`<h2 class="grp">${g}, <span class="soft">${gd}</span></h2>${l.map(t=>{const n=lv(t.id);return `<details><summary><b>${t.n}</b><span>${t.en}</span><span class="dot ${n>1?'k':n>=0?'l':''}" role="img" aria-label="${n>1?'Known':n>=0?'Learning':'Not studied'}"></span></summary><div class="det"><p class="soft" lang="ja">${t.kj} ${t.kana}</p>${slot(t.id)}${parts(t)}<p>${t.d}</p>${mix(t)}<div class="row">${hear(t.id)}${yt(t)}</div></div></details>`}).join('')}`:''}).join('')||'<p style="margin-top:20px">No technique matches that. Try part of the name, such as "guruma".</p>'};
 const wl=w=>w.replace(/\d/,'');
 const listView=()=>`<section class="p"><div class="in"><label>Search by name or meaning<input id="find" type="search" value="${esc(S.find)}"></label>${S.word?`<p style="margin-top:12px"><button type="button" id="unw">Showing "${wl(S.word)}" (${W[S.word]}). Show all</button></p>`:''}<p class="small soft" style="margin-top:12px">Filled dot: ${esc(nm(S.p))} knows it. Half dot: still learning.</p><div id="rows">${rows()}</div></div></section>`;
 function wordsView(){const c={};T.forEach(t=>new Set(t.p.map(p=>p[1])).forEach(w=>c[w]=(c[w]||0)+1));
@@ -198,14 +242,16 @@ function wordsView(){const c={};T.forEach(t=>new Set(t.p.map(p=>p[1])).forEach(w
 function render(){if(!ready)return;document.body.className=S.p=='b'?'b':'';
   $('who').innerHTML=['a','b'].map(p=>btn(S.p==p,`data-p="${p}"`,esc(nm(p)))).join('')+'<button type="button" id="ren">Names</button>';
   document.querySelectorAll('nav button').forEach(b=>b.dataset.tab==S.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-  const sx=document.querySelector('.decks')?.scrollLeft||0;$('main').innerHTML={cards:cardsView,exam:examView,list:listView,words:wordsView}[S.tab]();const dk=document.querySelector('.decks');if(dk)dk.scrollLeft=sx}
+  const sx=document.querySelector('.decks')?.scrollLeft||0,old=live();$('main').innerHTML={cards:cardsView,exam:examView,list:listView,words:wordsView}[S.tab]();const dk=document.querySelector('.decks');if(dk)dk.scrollLeft=sx;fill(old)}
 function grade(ok){const id=S.q[S.ix];
   prog[S.p]={...prog[S.p],k:{...K(),[id]:ok?Math.min(5,Math.max(0,lv(id))+1):0}};put('cards/'+S.p,prog[S.p]);
   if(!ok&&!S.again.includes(id))S.again.push(id);
-  S.ix++;S.open=false;render();$('flip')?.focus({preventScroll:true})}
+  S.ix++;S.open=S.cmp=false;render();$('flip')?.focus({preventScroll:true})}
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!ready)return;const d=b.dataset,i=b.id;
   if(d.say)speak(BY[d.say]);
+  else if(d.rate){S.rate=+d.rate;document.querySelectorAll('[data-rate]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.rate==S.rate))}
+  else if(i=='cmpb'){S.cmp=!S.cmp;document.querySelectorAll('#main .pl').forEach(p=>p.remove());render();$('cmpb').focus({preventScroll:true})}
   else if(d.p){if(S.p!=d.p){S.p=d.p;S.q=null}render()}
   else if(d.tab){if(X){clearInterval(tick);X=null;au.pause()}S.tab=d.tab;if(d.tab=='list')S.word='';render()}
   else if(d.deck){S.deck=d.deck;S.q=null;render()}
@@ -222,15 +268,20 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
   else if(i=='ren'){$('na').value=setup.a||'';$('nb').value=setup.b||'';$('dlg').showModal()}
   else if(i=='nx')$('dlg').close();
   else if(i=='nsave'){setup={...setup,a:$('na').value.trim(),b:$('nb').value.trim()};put('setup/main',setup);$('dlg').close();render()}});
-document.addEventListener('input',e=>{if(e.target.id=='find'){S.find=e.target.value;$('rows').innerHTML=rows()}});
+document.addEventListener('input',e=>{if(e.target.id=='find'){S.find=e.target.value;$('rows').innerHTML=rows();fill()}});
 
+// outside Claude there is no shared database, so answers are kept in this browser
+const local=()=>{const K='shodan-flash-cards',all=()=>{try{return JSON.parse(localStorage.getItem(K))||{}}catch{return{}}};
+  try{localStorage.setItem(K,JSON.stringify(all()))}catch{return null}
+  return{doc:p=>({set:async d=>localStorage.setItem(K,JSON.stringify({...all(),[p]:d})),onSnapshot:f=>{const d=all()[p];f({exists:!!d,data:()=>d,metadata:{}})}}),
+    collection:c=>({onSnapshot:f=>f({docs:Object.entries(all()).filter(([p])=>p.startsWith(c+'/')).map(([p,d])=>({id:p.slice(c.length+1),data:()=>d})),metadata:{}})})}};
 async function boot(sv){
   if(sv?.p)S={...S,...sv};window.claude?.hot?.snapshot?.(()=>({...S}));
   const got={},slow=setTimeout(()=>{if(!ready)say('Your saved progress is taking a while to arrive. Check your connection.',1)},10000);
   const open=()=>{ready=true;clearTimeout(slow);render()};
   const use=async n=>{try{return await window.claude?.use?.(n)||null}catch{return null}};
   use('tts').then(t=>{tts=t;if(t&&!ja&&ready&&!X&&S.tab!='list')render()});
-  db=await use('db');if(!db){open();return say('Progress can\'t be saved in this view, but everything else works.')}
+  db=await use('db')||(window.claude?null:local());if(!db){open();return say('Progress can\'t be saved in this view, but everything else works.')}
   const err=()=>{clearTimeout(slow);if(!ready)open();say('Can\'t reach your saved progress. Reopen the page to save new answers.',1);db=null};
   const on=(k,x)=>{if(!x.metadata.fromCache)got[k]=1;if(!ready){if(got.s&&got.c){$('note').textContent='';open()}}else if(S.tab=='cards')render();else if(S.tab=='list')$('rows').innerHTML!=null&&!document.querySelector('details[open]')&&($('rows').innerHTML=rows())};
   db.doc('setup/main').onSnapshot(x=>{setup=x.exists?{...x.data()}:{};on('s',x)},err);
