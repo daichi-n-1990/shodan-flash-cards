@@ -2,7 +2,7 @@
 
 Flash cards for the 60 judo techniques on the Judo Canada Shodan grading list. Each card has the name read aloud, the meaning, how the technique works, what it gets confused with, and an animation you can slow down and turn. There is also an examiner mode for two training partners, and a searchable list.
 
-Six throws have detailed 3D figures so far: uchi-mata, harai-goshi, o-soto-gari, o-soto-otoshi, hiza-guruma and sasae-tsurikomi-ashi. The rest use simple figures.
+Eleven throws have detailed 3D figures so far: uchi-mata, harai-goshi, o-soto-gari, o-soto-otoshi, hiza-guruma, sasae-tsurikomi-ashi, de-ashi-harai, okuri-ashi-harai, ko-soto-gari, ko-soto-gake and o-uchi-gari. The rest use simple figures.
 
 ## Use it
 

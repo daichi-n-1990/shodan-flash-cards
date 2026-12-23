@@ -33,7 +33,32 @@ const CLIPS={
  {t:.9,look:[28,6],say:"Step in and start to turn. The sleeve hand leads: pull Uke's sleeve up and out to eye level, so Uke comes up onto the toes.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],.36,1.16]},
  {t:1.09,look:[50,8],say:"Bring your left foot round beside your right, hips lower than Uke's, and pull Uke's chest tight against your back.",ring:['T','footL',[.09,.2,.03],.17]},
  {t:1.28,look:[12,0],say:"Sweep your right leg back and up against the front and outside of Uke's right thigh. It stays outside Uke's legs, not between them.",ring:['T','thighR',[-.02,-.14,.62],.17],arrow:['T','footR',[.02,-.195,.10],[.26,.02,.26]]},
- {t:1.62,say:"Turn your head to the left and finish the arc: the sleeve hand comes round and down past your left hip, and Uke goes over your hip.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],.36,1.76]}]}};
+ {t:1.62,say:"Turn your head to the left and finish the arc: the sleeve hand comes round and down past your left hip, and Uke goes over your hip.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],.36,1.76]}]},
+'de-ashi-harai':{dur:2.8,key:1.2,az:62,el:9,dist:4.35,mid:[-.02,-.02,.76],steps:[
+ {t:.82,say:"Draw Uke forward with the sleeve, so the right foot steps out in front. Turn your left hip open, ready to swing.",ring:['U','footR',[.03,-.2,.03],.17]},
+ {t:1.0,say:"Just before Uke's weight settles on that foot, place your left sole against the outside of the ankle. Keep your little toe close to the mat.",ring:['T','footL',[.09,.2,.03],.17]},
+ {t:1.17,look:[38,2],say:"Sweep the foot across in front of Uke. Your sole stays on the ankle, and the sleeve hand pulls down at the same moment.",ring:['U','footR',[.03,-.2,.05],.17],arrow:['U','footR',[.03,-.2,.05],[-.06,-.40,.14]]},
+ {t:1.44,say:"Finish the pull down to your left hip, like turning a steering wheel. The feet go one way, the shoulders go the other, and Uke lands on the back.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],.9,1.5]}]},
+'okuri-ashi-harai':{dur:2.9,key:1.25,az:62,el:9,dist:4.5,mid:[.02,-.28,.76],steps:[
+ {t:.58,say:"Step sideways to your right and take Uke with you. Uke's left foot goes first, and the right foot has to follow.",ring:['U','footL',[.03,.2,.03],.17]},
+ {t:1.02,say:"As the right foot closes up to the left one, reach your left sole to the outside of its ankle. Lift a little with both hands.",ring:['T','footL',[.09,.2,.03],.17]},
+ {t:1.2,look:[38,2],say:"Sweep that foot into the other one, so both feet leave the mat together, along the line you were already moving.",ring:['U','footR',[.03,-.2,.05],.17],arrow:['U','footR',[.03,-.2,.05],[-.02,-.42,.14]]},
+ {t:1.52,say:"Pull the sleeve down to your left hip. Uke's feet fly out to the side, and Uke lands on the back beside your feet.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],.9,1.58]}]},
+'ko-soto-gari':{dur:2.9,key:1.25,az:30,el:9,dist:4.35,mid:[.3,.12,.76],steps:[
+ {t:.84,say:"Walk round to Uke's right side, left foot then right foot, until you stand close beside Uke.",ring:['T','footR',[.09,-.2,.03],.17]},
+ {t:1.04,say:"Pull the sleeve down and push the collar back, so Uke's weight goes on to the right heel.",ring:['U','footR',[.03,-.2,.03],.17]},
+ {t:1.2,say:"Put your left sole on the back of that heel and reap it forward, the way Uke's toes point. Your foot skims the mat.",ring:['T','footL',[.09,.2,.03],.17],arrow:['T','footL',[.09,.2,.03],[-.36,-.02,.08]]},
+ {t:1.5,say:"Keep pulling the sleeve down towards your left hip. Uke sits down where the foot was and rolls on to the back.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],1.0,1.62]}]},
+'ko-soto-gake':{dur:2.9,key:1.2,az:30,el:9,dist:4.35,mid:[.3,.12,.76],steps:[
+ {t:.86,say:"Step round to Uke's right side and bring your chest tight against Uke's chest.",ring:['T','footR',[.09,-.2,.03],.17]},
+ {t:1.08,say:"Bend your left knee and hook your calf round the back of Uke's right calf, from the outside.",ring:['T','shinL',[-.04,.17,.30],.17]},
+ {t:1.24,say:"Drive your whole weight back over that leg through your chest, and lift the hooked leg. It's a hook and a push, not a kick at the heel.",ring:['T','shinL',[-.04,.17,.30],.17],arrow:['T','chest',[.12,0,1.3],[.36,-.06,-.06]]},
+ {t:1.52,say:"Put your left foot down beside Uke and go with the fall. Keep hold of the sleeve, so Uke lands on the back.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],1.0,1.6]}]},
+'o-uchi-gari':{dur:2.95,key:1.36,az:-28,el:9,dist:4.4,mid:[.28,-.02,.76],steps:[
+ {t:.7,look:[-78,3],say:"Draw Uke towards you, then step your right foot in between Uke's feet.",ring:['T','footR',[.09,-.2,.03],.17]},
+ {t:1.0,look:[-78,3],say:"Bring your left foot up behind your right heel, turn your side in and press your chest to Uke's.",ring:['T','footL',[.09,.2,.03],.17]},
+ {t:1.3,say:"Slide your right leg through and reap Uke's left leg from the inside. Your toes draw a wide arc on the mat.",ring:['T','shinR',[-.04,-.17,.30],.17],arc:['T','footR',[.09,-.2,.03],1.14,1.46]},
+ {t:1.56,say:"Push back and down with both hands over the leg you took, and step in with your left foot as Uke lands.",ring:['T','handL',[.27,.505,1.045],.11],arc:['T','handL',[.27,.505,1.045],1.1,1.7]}]}};
 const raw=(s,T)=>{const r=atob(s),u=new Uint8Array(r.length);for(let i=0;i<r.length;i++)u[i]=r.charCodeAt(i);return new T(u.buffer)};
 let G,V,R,scene,cam,sun,body=null,wait=null,men={},clips={};
 const get=u=>fetch(u).then(r=>{if(!r.ok)throw Error(u);return r.json()});
