@@ -364,11 +364,26 @@ class Move:
         "a leg in the air: keys give the line from hip to ankle, the knee keys give how long the leg is on that line. Call knee() first"
         a,b=keys[0][0],keys[-1][0];hip=s.rp[c]+s.R[c]@(h['thigh'+side]-h['pelvis']);d=s.path(keys)-hip;d/=np.linalg.norm(d,axis=1,keepdims=True)
         s.terms.append(('swing',c,side,d*reach(s.kn[c,side],side)[:,None],s.win(a,b)*w))
-    def keep(s,Qr,w=1.6,free=()):
+    def link(s,c,bone,a,b,bone2,p2,w=60,off=None,r=.06):
+        "a point of one body held at a point of the partner's body, e.g. Tori's elbow under Uke's armpit"
+        s.terms.append(('link',c,bone,s.win(a,b,r)*w,bone2,np.asarray(p2,float),h[bone] if off is None else np.asarray(off,float)))
+    def limb(s,c,side,a,b,flex,abd,w=40):
+        "a leg in the air, given as angles from the body: flex = degrees forward, abd = degrees out to the side, one value per frame. Call root() and knee() first"
+        f,o=np.radians(flex),np.radians(abd)*(1 if side=='L' else -1);d=np.stack([np.sin(f)*np.cos(o),np.sin(o),-np.cos(f)*np.cos(o)],1);d=np.einsum('tij,tj->ti',s.R[c],d)
+        s.terms.append(('swing',c,side,d*reach(s.kn[c,side],side)[:,None],s.win(a,b)*w))
+    def through(s,*pairs):
+        "pairs (Tori's part, Uke's part) that may pass through each other in the first phase, so an arm can settle on the right side"
+        M=np.ones((len(CAP),len(CAP)));
+        for a,b in pairs:M[CI[a],CI[b]]=0
+        s.mask0=jnp.asarray(M)
+    def keep(s,Qr,w=1.6,free=(),skip=()):
         "stay close to an approved solution above the hips; also used as the starting point"
         ix=[i for n,(a,k) in OFF.items() if n[:-1] not in('thigh','shin','foot','toes') for i in range(a,a+k)];s.Qr=np.array(Qr);W=np.full((2,s.n),w,float)
         for c,a,b in free:W['TU'.index(c)]*=1-.95*s.win(a,b,.08)
-        s.terms.append(('keep',np.array(ix),s.Qr[:,:,ix],W[:,:,None]))
+        W=np.repeat(W[:,:,None],len(ix),2)
+        for x in skip:   # e.g. 'T:uarmR' or 'T:uarmR:0.6:1.4' leaves that joint out of the comparison
+            x=x.split(':');a,k=OFF[x[1]];on=s.win(float(x[2]),float(x[3]),.08) if len(x)>2 else np.ones(s.n);W['TU'.index(x[0])][:,[j for j,i in enumerate(ix) if a<=i<a+k]]*=(1-.97*on)[:,None]
+        s.terms.append(('keep',np.array(ix),s.Qr[:,:,ix],W))
     def ankle(s,c,side,keys,w=3):"foot pitch in degrees: + points the toes, - pulls them up";s.terms.append(('ankle',c,side,np.radians(s.path([(t,[k]) for t,k in keys])[:,0]),s.win(keys[0][0],keys[-1][0])*w))
     def ori(s,c,bone,keys,w=4):s.terms.append(('ori',c,bone,s.rots(keys),np.full(s.n,w,float)))
     def pos(s,c,bone,t,p,w=40,off=None,r=.045):s.terms.append(('pos',c,bone,np.array([0. if x is None else x for x in p]),np.array([x is not None for x in p],float),s.near(t,r)*w,h[bone] if off is None else np.asarray(off)))
@@ -406,9 +421,11 @@ class Move:
             elif m[0]=='sole':
                 _,c,sd,w,bone,c0,n0,wn=m;o='U' if c=='T' else 'T';X=pt(*FG[o],bone,c0);N=dr(FG[o][0],bone,n0);p=pt(*FG[c],'foot'+sd,h['toes'+sd]*np.array([1,1,0])+np.array([-.03,0,.0]));ad('sole',(w*((p-X)**2).sum(1)).sum()+(w*wn*.02*(1-(dr(FG[c][0],'foot'+sd,(0,0,1.))*N).sum(1))).sum())
             elif m[0]=='own':_,c,sd,w,bone,p0,part=m;ad('pos',(w*((pt(*FG[c],part+sd,PC[sd] if part=='hand' else h[part+sd])-pt(*FG[c],bone,p0))**2).sum(1)).sum())
+            elif m[0]=='link':
+                _,c,bn,w,b2,p2,of=m;o='U' if c=='T' else 'T';ad('link',(w*((pt(*FG[c],bn,of)-pt(*FG[o],b2,p2))**2).sum(1)).sum())
             elif m[0]=='touch':
                 _,w,a,b,gap=m;d=segd(CP['T'][0][:,a],CP['T'][1][:,a],CP['U'][0][:,b],CP['U'][1][:,b])-CR[a]-CR[b]-gap;ad('touch',(w*relu2(d)).sum())
-        a0,a1=CP['T'];b0,b1=CP['U'];D=segd(a0[:,:,None],a1[:,:,None],b0[:,None],b1[:,None]);rr=CR[:,None]+CR[None]+.012;ad('hit',2600*k*relu2(rr-D).sum())
+        a0,a1=CP['T'];b0,b1=CP['U'];D=segd(a0[:,:,None],a1[:,:,None],b0[:,None],b1[:,None]);rr=CR[:,None]+CR[None]+.012;ad('hit',2600*k*(relu2(rr-D)*(s.mask0 if k<1 and hasattr(s,'mask0') else 1.)).sum())
         for c in'TU':
             G,P=FG[c];x0,x1=CP[c];ad('self',900*k*relu2(SR-segd(x0[:,SA],x1[:,SA],x0[:,SB],x1[:,SB])).sum())
             fl=CR.at[jnp.array([CI['footL'],CI['footR']])].set(.02);ad('floor',800*k*(relu2(fl-x0[...,2])+relu2(fl-x1[...,2])).sum())
@@ -464,11 +481,14 @@ class Move:
                 m=D[:,i,j].min()
                 if m<-.012:bad.append((round(float(m),3),CAP[i][0],CAP[j][0],round(float(s.t[D[:,i,j].argmin()]),2)))
         print('overlaps (m):',sorted(bad)[:14])
+        for i_,c in enumerate('TU'):d=np.array(FG[c][1][:,0])-s.rp[c];print(c,'moved off its table, cm:',[tuple(int(v) for v in np.round(d[int(t*s.fps)]*100)) for t in(.6,.9,1.05,1.2,1.35,1.5,1.65,2.2)])
         for m in s.terms:
             if m[0]=='sole':
                 _,c,sd,w,bone,c0,n0,_=m;o='U' if c=='T' else 'T';e=np.linalg.norm(np.array(pt(*FG[c],'foot'+sd,h['toes'+sd]*np.array([1,1,0])+np.array([-.03,0,0]))-pt(*FG[o],bone,c0)),axis=1);on=w>w.max()*.95;print('sole',c+sd,'->',bone,'max',round(float(e[on].max()),3),'at',round(float(s.t[on][e[on].argmax()]),2),'mean',round(float(e[on].mean()),3))
+            if m[0]=='link':
+                _,c,bn,w,b2,p2,of=m;o='U' if c=='T' else 'T';e=np.linalg.norm(np.array(pt(*FG[c],bn,of)-pt(*FG[o],b2,p2)),axis=1);on=w>w.max()*.95;print('link',c+' '+bn,'->',b2,'max',round(float(e[on].max()),3),'mean',round(float(e[on].mean()),3))
             if m[0]=='grip':
-                _,c,sd,w,bone,c0,n0,_,_=m;o='U' if c=='T' else 'T';e=np.linalg.norm(np.array(pt(*FG[c],'hand'+sd,PC[sd])-pt(*FG[o],bone,c0)),axis=1);on=w>w.max()*.95;print('grip',c+sd,'->',bone,'max',round(float(e[on].max()),3),'at',round(float(s.t[on][e[on].argmax()]),2))
+                _,c,sd,w,bone,c0,n0,_,_=m;o='U' if c=='T' else 'T';e=np.linalg.norm(np.array(pt(*FG[c],'hand'+sd,PC[sd])-pt(*FG[o],bone,c0)),axis=1);on=w>max(w.max()*.95,1e-6);on=on if on.any() else np.ones(s.n,bool);print('grip',c+sd,'->',bone,'max',round(float(e[on].max()),3),'at',round(float(s.t[on][e[on].argmax()]),2))
     def export(s,Q,path):
         """global rotation per rig bone, with twist spread along the limbs"""
         out={}
@@ -629,7 +649,7 @@ def packed(f):
     import base64;a,b,c=open('q0/'+f+'.b64').read().split();return np.frombuffer(base64.b64decode(c),np.float16).reshape(2,int(a),int(b)).astype(float)
 # the first six throws keep the upper body Daichi approved on 23 Dec 2026; a throw with SEED starts from, and stays near, a finished relative
 if os.path.exists('q0/'+name+'.b64'):m.keep(packed(name),free=getattr(M,'FREE',()))
-elif hasattr(M,'SEED'):m.keep(packed('seed-'+M.SEED[0]),w=M.SEED[1],free=getattr(M,'FREE',()))
+elif hasattr(M,'SEED'):m.keep(packed('seed-'+M.SEED[0])[:,[min(i,90) for i in range(m.n)]] if m.n!=packed('seed-'+M.SEED[0]).shape[1] else packed('seed-'+M.SEED[0]),w=M.SEED[1],free=getattr(M,'FREE',()),skip=getattr(M,'SKIP',()))
 if mode=='cloth':Q=np.load(name+'_q.npy')
 else:
     Q=m.solve((500,1100,200) if mode=='draft' else (900,2600,800));Q=gf(Q,.8,axis=1,mode='nearest');np.save(name+'_q.npy',Q)
@@ -774,7 +794,7 @@ const rng = (a,b,s)=>{const r=[];for(let t=a;t<b-1e-6;t+=s)r.push(+t.toFixed(3))
 # bundles the build files into one text file: python3 mkkit.py > ../app/build-kit.txt
 import os
 A=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-F=['fig/'+n for n in'setup.sh body.py rig.py gi.py garment.py solve.py cloth.py cloth.c build.py legs.py view.py view.html contact.py export.py video.js mkkit.py uchimata.py osotogari.py osotootoshi.py hizaguruma.py sasae.py haraigoshi.py common.py deashi.py okuri.py kosotogari.py kosotogake.py ouchigari.py grip.py sheet.sh full.sh q0/uchimata.b64 q0/osotogari.b64 q0/osotootoshi.b64 q0/hizaguruma.b64 q0/sasae.b64 q0/haraigoshi.b64 kouchigari.py ashiguruma.py oguruma.py osotoguruma.py hanegoshi.py drafts.sh q0/seed-haraigoshi.b64 q0/seed-osotogari.b64 q0/seed-ouchigari.b64'.split()]+['t/'+n for n in't.py t5.py sheet5.py strip.py cmp.py ghtest.py'.split()]
+F=['fig/'+n for n in'setup.sh body.py rig.py gi.py garment.py solve.py cloth.py cloth.c build.py legs.py view.py view.html contact.py export.py video.js mkkit.py uchimata.py osotogari.py osotootoshi.py hizaguruma.py sasae.py haraigoshi.py common.py deashi.py okuri.py kosotogari.py kosotogake.py ouchigari.py grip.py sheet.sh full.sh q0/uchimata.b64 q0/osotogari.b64 q0/osotootoshi.b64 q0/hizaguruma.b64 q0/sasae.b64 q0/haraigoshi.b64 kouchigari.py ashiguruma.py oguruma.py osotoguruma.py hanegoshi.py dsl.py bases.py d.sh ed.py q.sh exp.sh diag.py seoinage.py ipponseoi.py taiotoshi.py kataguruma.py sukuinage.py ukiotoshi.py sumiotoshi.py ukigoshi.py ogoshi.py koshiguruma.py tsurikomigoshi.py tsurigoshi.py utsurigoshi.py ushirogoshi.py tomoenage.py sumigaeshi.py uranage.py yokootoshi.py taniotoshi.py hanemakikomi.py drafts.sh q0/seed-haraigoshi.b64 q0/seed-osotogari.b64 q0/seed-ouchigari.b64'.split()]+['t/'+n for n in't.py t5.py sheet5.py strip.py steps.py cmp.py ghtest.py'.split()]
 print('''Build files for the detailed figures in the Shodan flash cards app. The page does not load this file.
 To unpack, in an empty folder that holds this file:
   python3 -c "import re,os;s=open('build-kit.txt').read();A=os.getcwd();[(os.makedirs(os.path.dirname(n) or '.',exist_ok=True),open(n,'w').write(b.replace('@@'+'ROOT@@',A))) for n,b in re.findall(r'\\n=====FILE (.+?)=====\\n(.*?)(?=\\n=====FILE |\\Z)',s,re.S)]"
@@ -1563,6 +1583,1396 @@ cloth.FIST['T']=lambda t:(1,1-.75*ramp(t,s0+1.38,s0+1.46)+.75*ramp(t,s0+1.68,s0+
 cloth.FIST['U']=lambda t:(1-.92*ramp(t,s0+.76,s0+.9),1-.62*ramp(t,s0+.48,s0+.62))
 SEED=('haraigoshi',.8)
 
+=====FILE fig/dsl.py=====
+# compact way to write a throw: tables in hundredths of a second, centimetres and degrees. Times count from s0.
+from common import *
+s0=.3
+K=lambda k:[(a+s0,b) for a,b in k]
+def tab(s):return [[float(x) for x in l.split()] for l in s.strip().split('\n') if l.strip() and l.strip()[0]!='#']
+def lerp(rows,t,i):r=np.array([x[:1]+[x[i]] for x in rows]);return PchipInterpolator(np.r_[-9,r[:,0]/100+s0,19],np.r_[r[0,1],r[:,1],r[-1,1]])(t)
+def topple(th,ps,ro=0):
+    """Uke's trunk: th = how far he has tipped forward (0 standing, 90 face down, 180 upside down, 270 on his back; negative = tipped backward, -90 on his back),
+    ps = which way: 0 straight over Tori's front, 90 = head towards Tori's starting right. ro turns him about his own axis (+ = to his left)"""
+    a,b,r=np.radians([th,ps,ro]);d=np.array((np.cos(b),-np.sin(b),0));z=np.array((0,0,1.));u=-np.sin(a)*d+np.cos(a)*z;f=-np.cos(a)*d-np.sin(a)*z;l=np.cross(u,f);f=np.cos(r)*f+np.sin(r)*l
+    return np.stack([f,np.cross(u,f),u],1)
+def bendf(R,d):d=np.radians(d);f,l,u=R.T;u2=u*np.cos(d)+f*np.sin(d);f2=f*np.cos(d)-u*np.sin(d);return np.stack([f2,l,u2],1)
+def tori(m,s,wc=5,wh=3,wp=60):
+    "t x y z | pelvis yaw pitch | chest yaw pitch | head yaw pitch | knee R L | (pelvis roll, chest roll, pelvis twist, chest twist: twist turns him about his own spine, + = to his left)"
+    r=[(x+[0]*4)[:16] for x in tab(s)];tw=lambda R,d:R@np.array([[np.cos(d),-np.sin(d),0],[np.sin(d),np.cos(d),0],[0,0,1]]);k=lambda f:K([(x[0]/100,f(x)) for x in r])
+    m.root('T',k(lambda x:tuple(v/100 for v in x[1:4])),k(lambda x:tw(ypr(x[4],x[5],x[12]),np.radians(x[14]))),wp);m.ori('T','chest',k(lambda x:tw(ypr(x[6],x[7],x[13]),np.radians(x[15]))),wc);m.ori('T','head',k(lambda x:tw(ypr(x[8],x[9]),np.radians(x[15]))),wh);m.kk['T']={'R':k(lambda x:x[10]),'L':k(lambda x:x[11])};m.tb['T']=r
+def uke(m,s,wc=3,wh=1.5,wp=60):
+    "t x y z | th ps ro | chest curl, head curl | knee R L | hip flex R L | (abduction R L)"
+    r=[(x+[6,6])[:15] if len(x)<15 else x for x in tab(s)];k=lambda f:K([(x[0]/100,f(x)) for x in r])
+    # the angles are blended, not the matrices, so a tip through 270 degrees keeps its direction
+    P=lambda i:lerp(r,m.t,i);A=np.stack([P(i) for i in(4,5,6,7,8)],1);Rs=np.array([topple(*a[:3]) for a in A]);kk=lambda f:[(m.t[i],f(i)) for i in range(0,m.n)]
+    m.root('U',k(lambda x:tuple(v/100 for v in x[1:4])),kk(lambda i:Rs[i]),wp);m.ori('U','chest',kk(lambda i:bendf(Rs[i],A[i,3])),wc);m.ori('U','head',kk(lambda i:bendf(Rs[i],A[i,4])),wh)
+    m.kk['U']={'R':k(lambda x:x[9]),'L':k(lambda x:x[10])};m.tb['U']=r
+def knees(m,c,bumps='',w=9):
+    "knee keys from the table, plus a bend each time a foot steps; call after feet()"
+    for sd in'LR':
+        a=m.path([(t,[k]) for t,k in m.kk[c][sd]])[:,0]
+        for (x,y) in m.air_[c,sd]:
+            if y-x<.6:a=np.maximum(a,20+30*np.exp(-((m.t-(x*.55+y*.45))/(.32*(y-x)+.03))**2))
+        s_=[(t,[v]) for t,v in zip(m.t,a)];m.kn[c,sd]=np.radians(a);m.terms.append(('knee',c,sd,m.kn[c,sd],np.full(m.n,w,float)))
+def feet(m,c,s,end=None):
+    """R t0 t1 x y yaw0 yaw1 [heel at the start, heel at the end, cm] = foot planted;   R @ t x y z [w] = point it passes in the air.
+    Between two plants the foot is lifted and carried over by itself."""
+    end=end or m.t[-1]+.2;L={'L':[],'R':[]};V={'L':[],'R':[]};Yk={'L':[],'R':[]};Hk={'L':[],'R':[]}
+    for l in s.strip().split('\n'):
+        l=l.split();
+        if not l:continue
+        if l[1]=='@':V[l[0]].append([float(x) for x in l[2:]])
+        elif l[1]=='~':Yk[l[0]]+=[(float(l[i])/100+s0,float(l[i+1])) for i in range(2,len(l),2)]   # R ~ t yaw t yaw ... = pivots
+        elif l[1]=='^':Hk[l[0]]+=[(float(l[i])/100+s0,float(l[i+1])/100) for i in range(2,len(l),2)]   # R ^ t cm = heel height
+        else:L[l[0]].append([float(x) for x in l[1:]])
+    for sd in'LR':
+        P=L[sd];m.air_[c,sd]=[]
+        for i,p in enumerate(P):
+            a,b,x,y,y0,y1=p[:6];last=i==len(P)-1 and b>=200;ta=0 if i==0 and a<=0 else a/100+s0;tb=end if last else b/100+s0
+            h0=(p[6] if len(p)>6 else (0 if i==0 else 5))/100;h1=(p[7] if len(p)>7 else (0 if last else 13))/100;mid=min(ta+.12,(ta+tb)/2);he=[(ta,h0),(mid,0 if len(p)<9 else p[8]/100),(max(tb-.13,mid+.01),0 if len(p)<9 else p[8]/100),(tb,h1)]
+            hk=[k for k in Hk[sd] if ta<k[0]<tb];he=sorted([he[0],he[3]]+hk) if hk else he
+            m.plant(c,sd,ta,tb,(x/100,y/100,0),sorted([(ta,y0),(tb,y1)]+[k for k in Yk[sd] if ta<k[0]<tb]),he)
+            if i+1<len(P):
+                q=P[i+1];tc=q[0]/100+s0;m.air_[c,sd].append((tb,tc));v=[k for k in V[sd] if b<k[0]<q[0]]
+                if not v:A=np.array((x,y));B_=np.array(q[2:4]);v=[[b+(q[0]-b)*f,*(A+(B_-A)*g-np.array((5,0))*0),zz] for f,g,zz in((.36,.3,14),(.72,.8,12))]
+                m.track(c,'foot'+sd,[(k[0]/100+s0,tuple(np.array(k[1:4])/100)) for k in v],v[0][4] if len(v[0])>4 else 32)
+        if P and P[-1][1]<200 and V[sd]:
+            v=[k for k in V[sd] if k[0]>P[-1][1]]
+            if v:m.track(c,'foot'+sd,[(k[0]/100+s0,tuple(np.array(k[1:4])/100)) for k in v],v[0][4] if len(v[0])>4 else 45)
+        m.off_[c,sd]=(P[-1][1]/100+s0) if P and P[-1][1]<200 else None
+def flight(m,land,w=38,slap=True,legs='LR',kn=14,sl=(.12,.55),hand='L'):
+    "Uke's legs from the table once each foot has left the mat; the free left hand slaps as the back lands (land = when the hips touch)"
+    r=m.tb['U']
+    for sd,i,j in(('R',11,13),('L',12,14)):
+        if sd in legs:m.limb('U',sd,m.off_['U',sd]+.05,9,lerp(r,m.t,i),lerp(r,m.t,j),w)
+    e=np.array(r[-1][1:4])/100;Rl=topple(*r[-1][4:7]);u=Rl[:,2]*np.array((1,1,0));u/=np.linalg.norm(u);l=np.cross(u,(0,0,1))*(1 if hand=='L' else -1);L_=land/100+s0
+    if slap:
+        P=lambda q,z:tuple(e*np.array((1,1,0))+u*q[0]+l*q[1]+np.array((0,0,z)))
+        m.track('U','hand'+hand,[(L_-.10,P((sl[0]+.05,sl[1]-.05),.45)),(L_-.02,P((sl[0],sl[1]),.20)),(L_+.05,P(sl,.05)),(m.t[-1],P((sl[0]+.03,sl[1]-.04),.045))],30)
+    m.track('U','shinR',[(L_+.22,tuple(e+-u*.27+np.array((0,0,.26)))),(m.t[-1],tuple(e-u*.27+np.array((0,0,.24))))],kn)
+def new(T=3.0):m=Move(T);m.kk={};m.tb={};m.air_={};m.off_={};return m
+def arc(s):return [(x[0]/100,tuple(v/100 for v in x[1:4])) for x in tab(s)]
+def pull(m,A,w=100):m.track('T','handL',K(A),w,off=PC['L'])
+def loosen(m,offu):m.loose('T',0,9);m.loose('U',0,offu/100+s0)
+def planted(m,*r):return [(c,sd,(a/100+s0) if a>0 else 0,b/100+s0) for c,sd,a,b in r]
+_a=('uarmR','farmR','handR','uarmL','farmL','handL','uchest','chest','neck','head')
+UPPER=[(a,b) for a in _a for b in _a]   # for m.through: arms and heads settle first, then collisions push them apart
+def mod(s,rows,shift=()):
+    "a copy of a table with some rows changed: 't c=v c=v' sets numbered columns, 't x y ...' replaces or adds a whole row; shift=(col,amount,t0,t1) adds to a column between two times"
+    R={x[0]:x for x in tab(s)}
+    for r in rows.replace('\n',';').split(';'):
+        r=r.split()
+        if not r:continue
+        t=float(r[0])
+        if '=' in ' '.join(r[1:]):
+            for x in r[1:]:c,v=x.split('=');R[t]+=[0]*(int(c)+1-len(R[t]));R[t][int(c)]=float(v)
+        else:R[t]=[float(x) for x in r]
+    for c,d,a,b in shift:
+        for t in R:
+            if a<=t<=b:R[t][c]+=d
+    return '\n'.join(' '.join(f'{v:g}' for v in R[t]) for t in sorted(R))
+def hip(T,U,FT,FU,A,rel=.30,re=1.76,ur=.46,ul=.42,off=86,land=160,dur=3.0,own=(.16,.36,1.18),touch=(.76,1.06),wc=5,wp=60,sl=(.12,.55)):
+    "the common part of the hip throws: turn in, load, throw over the hip; the right arm is added by each module"
+    m=new(dur);tori(m,T,wc=wc,wp=wp);uke(m,U);feet(m,'T',FT);feet(m,'U',FU);knees(m,'T');knees(m,'U');loosen(m,off);flight(m,land,sl=sl)
+    GR=grips(m,s0,rel,re,ur,ul,dur+.1);a=arc(A);pull(m,a);m.own('U','L',s0+ul+.12,s0+1.40,'chest',own,18)
+    m.touch(s0+touch[0],s0+touch[1],'pelvis','pelvis');m.touch(s0+touch[0]+.02,s0+touch[1]+.02,'chest','chest',.01)
+    return m,GR,a
+def around(m,path,bone,p,a,b,rel,re,fist=.45,w=110,via=22,elbow=None):
+    "Tori's right hand travels along path (cm) and then holds a point on Uke's back from a to b"
+    m.track('T','handR',K(arc(path)),via);m.link('T','handR',s0+a,s0+b,bone,p,w,off=PC['R'])
+    if elbow is not None:m.link('T','farmR',s0+a,s0+b,elbow[0],elbow[1],elbow[2])
+    cloth.FIST['T']=lambda t:(1,1-.8*ramp(t,s0+rel,s0+rel+.1)+(fist-.2)*ramp(t,s0+a-.08,s0+a+.04)-(fist-.2)*ramp(t,s0+b,s0+b+.1)+.8*ramp(t,s0+re-.08,s0+re+.02))
+
+=====FILE fig/bases.py=====
+# movement tables shared by more than one throw
+SE_T='''
+0 -47 0 91 0 3 0 4 0 6 15 16
+15 -41 -1 88 8 5 8 8 8 8 32 28
+30 -28 1 86 32 5 28 4 36 2 32 34
+42 -17 1 85 66 4 56 3 80 1 36 44
+52 -7 0 83 100 5 92 4 125 2 44 56
+63 3 -1 78 138 9 134 10 165 8 60 64
+74 8 -3 74 162 20 164 26 178 24 72 72
+84 8 -4 73 174 31 176 42 184 34 70 70
+94 6 -5 78 178 44 182 58 188 46 48 48
+104 5 -5 84 180 56 186 72 188 58 34 34
+115 5 -4 89 181 64 187 82 186 68 26 26
+126 7 -3 90 181 68 187 88 184 76 24 24
+138 10 -1 88 181 64 186 84 182 78 26 26
+150 15 0 87 181 52 184 70 181 70 28 28
+165 13 0 88 181 40 182 56 180 62 24 24
+190 12 0 89 181 30 181 46 180 58 22 22
+260 12 0 89 181 27 181 43 180 56 22 22'''
+SE_U='''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+40 40 0 93 3 0 0 0 3 16 15 0 0
+60 37 2 94 7 0 0 1 4 16 15 0 0
+70 31 3 94 14 0 0 2 8 18 16 0 0
+78 25 4 95 23 0 0 6 12 20 18 -4 -4
+86 17 5 98 34 0 0 10 18 22 22 -8 -8
+95 8 6 102 49 0 0 15 24 24 26 -12 -12
+105 2 8 105 70 2 0 19 32 28 24 -14 -12
+115 -5 10 102 96 4 0 21 38 22 20 -4 0
+126 -14 13 85 138 12 0 24 42 18 20 14 18
+138 -25 17 52 192 25 0 28 46 24 26 48 48
+148 -34 20 27 235 40 0 22 46 40 34 78 72
+157 -42 22 17 262 50 0 12 36 60 46 58 60
+168 -46 23 13.5 270 52 0 7 26 80 60 20 26
+180 -46 23 13.5 271 52 0 6 22 84 64 5 3
+260 -46 23 13.5 271 52 0 6 20 82 62 5 3'''
+SE_FT='''
+R 0 5 -34 -12 -8 -8 0 5
+R 24 260 2 11 30 177 3
+R ~ 38 58 52 104 64 142 80 170
+L 0 38 -36 14 10 44
+L @ 46 -42 -2 17
+L @ 54 -20 -18 17
+L 65 260 3 -13 146 181
+L ~ 85 176'''
+SE_FU='''
+R 0 92 33 13 178 176 0 15.5
+L 0 90 33 -13 180 180 0 15.5'''
+SE_ARC='''
+0 2 19 126
+20 4 24 131
+38 -3 33 142
+52 -16 34 146
+66 -32 20 138
+78 -38 5 122
+90 -40 -4 108
+102 -42 -10 92
+114 -40 -14 78
+126 -34 -18 68
+140 -24 -20 62
+155 -15 -18 62
+175 -10 -15 66
+260 -9 -14 67'''
+HIP_T='''
+0 -47 0 91 0 3 0 4 0 6 15 16 0 0
+15 -41 1 88 8 5 6 8 8 8 32 28 0 0
+30 -28 4 86 32 5 22 6 30 4 32 34 0 0
+42 -15 6 84 66 5 48 5 66 2 36 44 0 0
+52 -4 5 81 100 6 84 8 100 2 46 56 0 -6
+63 5 3 77 134 9 118 8 140 10 56 60 -4 -22
+74 10 1 74 156 14 140 12 165 16 62 64 -10 -36
+84 12 0 74 164 22 150 16 172 20 58 60 -14 -42
+94 13 0 79 170 32 158 26 176 30 44 46 -14 -42
+104 14 0 84 174 42 166 40 180 42 32 34 -12 -38
+115 15 0 88 178 50 174 54 182 54 26 28 -8 -28
+126 15 0 89 180 53 179 64 184 62 24 26 -4 -16
+138 14 0 88 181 52 182 70 183 68 26 28 0 -6
+150 12 0 87 181 44 182 60 181 64 28 28 0 0
+165 10 0 88 181 36 182 52 180 60 24 24 0 0
+190 10 0 89 181 29 181 44 180 56 22 22 0 0
+260 10 0 89 181 26 181 41 180 54 22 22 0 0'''
+HIP_U='''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+40 40 0 93 3 0 0 0 3 15 15 0 0
+60 37 3 94 7 0 0 1 4 16 15 0 0
+72 35 7 95 12 0 0 3 8 17 17 0 0
+82 32 9 97 20 2 0 6 12 20 20 -3 -3
+92 28 10 100 32 5 0 10 18 22 22 -8 -8
+102 23 13 104 50 10 0 14 26 26 26 -12 -12
+112 16 18 106 74 16 0 18 34 24 24 -12 -12
+122 6 23 102 104 22 0 20 40 22 20 -4 -2
+132 -7 28 86 142 28 0 24 44 20 22 14 16
+142 -21 32 58 190 37 0 26 46 24 28 46 46
+151 -37 34 30 234 46 0 20 44 40 36 72 66
+160 -50 36 17 262 53 0 12 36 60 46 56 58
+170 -56 36 13.5 270 55 0 7 26 78 60 22 26
+184 -56 36 13.5 271 55 0 6 22 84 64 5 3
+260 -56 36 13.5 271 55 0 6 20 82 62 5 3'''
+HIP_FT='''
+R 0 5 -34 -12 -8 -8 0 5
+R 24 260 2 13 30 177 3
+R ~ 38 58 52 100 64 134 80 160 100 174
+L 0 38 -36 14 10 44
+L @ 46 -42 -2 17
+L @ 54 -20 -18 17
+L 65 260 3 -12 140 181
+L ~ 85 166'''
+HIP_FU='''
+R 0 93 33 13 178 176 0 15.5
+L 0 90 33 -13 180 180 0 15.5'''
+HIP_ARC='''
+0 2 19 126
+20 3 24 130
+38 -4 32 138
+52 -18 33 140
+66 -34 22 132
+78 -42 6 118
+90 -46 -8 104
+102 -46 -16 90
+114 -42 -20 78
+126 -36 -20 70
+140 -28 -18 66
+155 -20 -12 63
+175 -14 -7 63
+260 -13 -6 64'''
+TO_T='''
+0 -47 0 91 0 3 0 4 0 6 15 16
+15 -44 0 90 0 2 0 3 0 5 22 22
+27 -42 0 88 0 2 0 5 0 6 30 30
+41 -43 0 82 0 4 0 9 0 8 42 42
+55 -47 0 72 0 5 0 14 0 10 66 66
+69 -49 0 55 0 3 0 19 0 16 96 96
+80 -47 0 42 0 -7 0 15 0 16 114 120
+92 -42 0 29 0 -26 0 -3 0 10 106 124
+101 -38 0 19 0 -50 0 -29 0 -8 98 126
+110 -36 0 14.5 0 -72 0 -57 0 -36 84 126
+119 -36 0 14 0 -84 0 -76 0 -58 60 121
+128 -38 0 14 0 -90 0 -86 0 -72 36 112
+138 -42 0 13.5 0 -91 0 -89 0 -80 18 98
+147 -46 0 13.5 0 -91 0 -90 0 -82 14 86
+165 -48 0 13.5 0 -91 0 -90 0 -84 16 76
+300 -48 0 13.5 0 -91 0 -90 0 -84 18 74'''
+TO_U='''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+15 40 0 92 2 0 0 0 3 16 16 0 0
+27 35 0 92 4 0 0 0 4 16 18 0 0
+41 30 0 92 7 0 0 2 5 16 18 0 0
+55 27 0 92 11 0 0 5 9 18 18 0 0
+69 24 0 92 17 0 0 9 14 20 20 0 0
+80 21 0 92 24 0 0 13 18 22 22 0 0
+92 16 0 93 36 0 0 16 24 24 24 0 0
+101 9 0 97 52 0 0 18 28 26 26 -4 -4
+110 -1 0 104 72 0 0 20 32 26 26 -6 -6
+119 -16 0 110 98 0 0 23 38 24 24 2 0
+128 -37 0 109 129 0 0 26 44 24 24 30 26
+138 -66 0 96 160 0 0 28 48 24 26 58 52
+147 -96 0 74 188 0 0 28 48 26 28 62 56
+156 -127 0 48 217 0 0 26 48 28 28 54 50
+165 -157 0 26 246 0 0 18 44 32 30 46 44
+174 -180 0 15.5 264 0 0 10 34 44 38 36 36
+184 -193 0 13.5 270 0 0 7 26 62 52 18 20
+198 -197 0 13.5 271 0 0 6 22 80 62 5 3
+300 -197 0 13.5 271 0 0 6 20 80 60 5 3'''
+TO_ARC='''
+0 2 19 126
+15 -1 20 128
+41 -10 22 128
+55 -16 22 123
+69 -20 22 113
+80 -23 22 103
+92 -28 22 93
+101 -34 21 85
+110 -42 20 79
+119 -52 20 73
+128 -66 20 67
+138 -84 20 57
+147 -102 20 45
+156 -116 20 34
+165 -124 20 27
+184 -128 20 23
+300 -128 20 21'''
+TO_FT='''
+L 0 20 -36 14 10 4
+L 36 300 12 7 0 0
+R 0 80 -34 -13 -8 -4 0 11'''
+TO_FU='''
+R 0 10 33 13 178 178 0 9
+R 26 108 24 13 178 178 3 16
+L 0 104 34 -13 180 180 0 16'''
+
+=====FILE fig/d.sh=====
+# d.sh module "times" "az,el az,el" [dist] [centre]  : drafts one throw and shows it from the given sides, one block of rows per side; NOB=1 skips the solve
+n=$1;[ -z "$NOB" ] && python3 build.py $n draft > n_$n.log 2>&1; grep -E "overlaps|moved off|link|grip|sole|moved|lowest|shaky \[\(|pulling|Error|error" n_$n.log | sed 's/lowest joint/low/' | cut -c1-420
+i=0;L="";for a in $3;do az=${a%,*};el=${a#*,};python3 view.py $n "[$2]" "[dict(az=$az,el=$el,d=${4:-4.8},c=${5:-[-.1,0,.75]})]" "$CL" "(${WH:-196,190},8)" 2>&1 | grep -v -i proxy | head -3;cp $n.jpg /tmp/d_$n$i.jpg;L="$L /tmp/d_$n$i.jpg";i=$((i+1));done
+python3 - "$2" $n $L <<'P'
+import sys,math
+from PIL import Image
+n=len(sys.argv[1].split(','));a=[Image.open(f) for f in sys.argv[3:]];h=190*math.ceil(n/8);a=[x.crop((0,0,min(x.width,196*min(n,8)),h)) for x in a];o=Image.new('RGB',(a[0].width,h*len(a)))
+for i,x in enumerate(a):o.paste(x,(0,h*i))
+o.save(sys.argv[2]+'.jpg',quality=80)
+P
+
+=====FILE fig/ed.py=====
+# ed.py module table_index "t rest-of-row;t rest" : replace whole rows (or numbered columns with c=v) in the n-th table of a module
+import sys,re
+f,n,rows=sys.argv[1]+'.py',int(sys.argv[2]),sys.argv[3]
+s=open(f).read();P=[(a.start(1),a.end(1)) for a in re.finditer(r"'''(.*?)'''",s,re.S)];a,b=P[n];L=s[a:b].split('\n')
+for r in rows.split(';'):
+    r=r.split();t=float(r[0]);k=[i for i,l in enumerate(L) if l.split() and l.split()[0].replace('.','').isdigit() and float(l.split()[0])==t]
+    if '=' in ' '.join(r[1:]):
+        q=L[k[0]].split()
+        for x in r[1:]:c,v=x.split('=');q[int(c)]=v
+        L[k[0]]=' '.join(q)
+    elif k:L[k[0]]=' '.join(r)
+    else:
+        j=[i for i,l in enumerate(L) if l.split() and l.split()[0].replace('.','').isdigit() and float(l.split()[0])<t][-1];L.insert(j+1,' '.join(r))
+open(f,'w').write(s[:a]+'\n'.join(L)+s[b:])
+
+=====FILE fig/q.sh=====
+# works through queue.txt (one module a line) with full builds, one at a time
+touch queue.txt;while true;do n=$(head -1 queue.txt);if [ -z "$n" ];then sleep 3;[ -e stopq ] && exit;continue;fi;sed -i 1d queue.txt;python3 build.py $n > n_$n.log 2>&1;echo "$n $(date +%H:%M)" >> done.txt;done
+
+=====FILE fig/exp.sh=====
+while read m i;do python3 export.py $m $i | grep -v -i proxy;done <<'L'
+seoinage seoi-nage
+ipponseoi ippon-seoi-nage
+taiotoshi tai-otoshi
+kataguruma kata-guruma
+sukuinage sukui-nage
+ukiotoshi uki-otoshi
+sumiotoshi sumi-otoshi
+ukigoshi uki-goshi
+ogoshi o-goshi
+koshiguruma koshi-guruma
+tsurikomigoshi tsurikomi-goshi
+tsurigoshi tsuri-goshi
+utsurigoshi utsuri-goshi
+ushirogoshi ushiro-goshi
+tomoenage tomoe-nage
+sumigaeshi sumi-gaeshi
+uranage ura-nage
+yokootoshi yoko-otoshi
+taniotoshi tani-otoshi
+hanemakikomi hane-makikomi
+L
+
+=====FILE fig/diag.py=====
+# python3 diag.py module t0 t1 : which terms push each body sideways (y) between two times; negative = wants to move to +y
+import sys,importlib
+from solve import *
+M=importlib.import_module(sys.argv[1]);m=M.m;Q=jnp.asarray(np.load(sys.argv[4] if len(sys.argv)>4 else sys.argv[1]+'_q.npy'))
+import base64
+a,b=float(sys.argv[2]),float(sys.argv[3]);on=jnp.asarray(np.exp(-((m.t-(a+b)/2)/(b-a))**2))
+terms=m.terms
+def tot(d,sel):
+    q=Q.at[0,:,1].add(on*d[0]).at[1,:,1].add(on*d[1]);_,L=m.loss(q,float(sys.argv[5]) if len(sys.argv)>5 else 1.,True);return L
+base=tot([0.,0.],None)
+for w,d in(('T +2cm y',[.02,0.]),('U -2cm y',[0.,-.02])):
+    L=tot(d,None);print(w,{k:round(float(L[k]-base[k]),1) for k in L if abs(float(L[k]-base[k]))>.4})
+for w,i,s in(('T -2cm z',0,-.02),('U -2cm z',1,-.02)):
+    L=(lambda q:m.loss(q,1.,True)[1])(Q.at[i,:,2].add(on*s));print(w,{k:round(float(L[k]-base[k]),1) for k in L if abs(float(L[k]-base[k]))>.4})
+
+=====FILE fig/seoinage.py=====
+from dsl import *
+from bases import *
+# Seoi-nage. Kodokan zIq0xI0ogxk: side 5.4-6.6 s, behind 42.6-45 s (left-handed there)
+m=new()
+tori(m,SE_T)
+uke(m,SE_U)
+feet(m,'T',SE_FT)
+feet(m,'U',SE_FU)
+knees(m,'T');knees(m,'U');loosen(m,86);flight(m,160)
+GR=grips(m,s0,1.24,1.74,.50,.74,3.1)
+ARC=arc(SE_ARC)
+pull(m,ARC)
+m.link('T','farmR',s0+.74,s0+1.14,'chest',(.13,-.20,1.25),70);m.link('U','farmR',s0+.80,s0+1.2,'chest',(.22,-.10,1.42),25)
+m.own('U','L',s0+.90,s0+1.34,'chest',(.12,.42,1.08),25)
+m.touch(s0+.76,s0+1.04,'pelvis','pelvis');m.touch(s0+.80,s0+1.18,'uchest','chest',.01);m.touch(s0+.80,s0+1.12,'chest','chest',.01)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+SEED=('haraigoshi',.6);SKIP=('T:uarmR:.8:1.8','T:farmR:.8:1.8','T:clavR:.8:1.8')
+
+=====FILE fig/ipponseoi.py=====
+from dsl import *
+from bases import *
+# Ippon-seoi-nage. Kodokan FQnOlCxo4oI: side 5.1-6.6 s, behind 39.5-43.5 s, front 45-50 s
+m=new()
+tori(m,SE_T,wc=9,wp=120);uke(m,SE_U);feet(m,'T',SE_FT);feet(m,'U',SE_FU)
+knees(m,'T');knees(m,'U');loosen(m,86);flight(m,160)
+GR=grips(m,s0,.24,1.78,.46,.66,3.1)
+ARC=arc(SE_ARC);pull(m,ARC)
+# the right arm goes under Uke's right armpit and clamps the upper arm in the crook of the elbow
+cl=h['uarmR']*.45+h['farmR']*.55;cu=h['uarmR']*.4+h['farmR']*.6+np.array((-.095,.0,-.03))
+m.link('T','farmR',s0+.66,s0+1.44,'uarmR',cu,170);m.own('T','R',s0+.66,s0+1.44,'chest',(.20,-.20,1.52),60)
+m.track('T','farmR',K([(.40,(.02,.10,1.16)),(.54,(.06,.22,1.20))]),40)
+cloth.FIST['T']=lambda t:(1,1-.8*ramp(t,s0+.24,s0+.32)+.8*ramp(t,s0+.60,s0+.72)-.6*ramp(t,s0+1.52,s0+1.6)+.6*ramp(t,s0+1.70,s0+1.8))
+m.through(*UPPER)
+m.own('U','L',s0+.84,s0+1.34,'chest',(.12,.42,1.08),25)
+m.touch(s0+.76,s0+1.04,'pelvis','pelvis');m.touch(s0+.80,s0+1.18,'uchest','chest',.01);m.touch(s0+.80,s0+1.12,'chest','chest',.01)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+SEED=('haraigoshi',.6);SKIP=('T:uarmR:.5:1.9','T:farmR:.5:1.9','T:clavR:.5:1.9','T:handR:.5:1.9')
+
+=====FILE fig/taiotoshi.py=====
+from dsl import *
+# Tai-otoshi. Kodokan 4x6S3Q-Ktv8: side 5.7-6.9 s, behind 16.5-21 s, front 30.5-36 s (left-handed there)
+m=new()
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+15 -42 -1 88 8 5 8 8 8 8 32 28
+30 -30 0 86 32 5 28 4 36 2 32 34
+42 -20 -2 84 66 4 58 3 80 1 36 40
+52 -12 -5 81 100 5 94 4 126 2 44 46
+63 -4 -8 76 138 7 136 8 165 6 40 58
+74 2 -9 71 162 8 166 13 180 12 26 68
+84 5 -8 69 174 10 180 19 190 20 18 70
+94 5 -8 70 182 14 190 27 196 30 16 68
+104 4 -8 71 188 17 198 34 200 42 16 64
+115 3 -8 73 192 20 203 40 202 54 18 58
+127 2 -8 76 193 21 204 43 200 62 20 50
+140 0 -8 79 191 20 200 42 196 62 24 44
+160 -1 -8 82 188 18 194 38 190 60 28 38
+190 0 -7 84 185 16 188 33 184 54 28 34
+260 0 -7 84 184 15 186 31 182 52 28 34''')
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+40 40 0 93 3 0 0 0 3 16 15 0 0
+60 37 1 94 6 0 0 0 3 16 15 0 0
+75 34 3 94 11 0 0 1 6 16 16 0 0
+84 31 5 95 19 0 0 4 9 18 18 0 0
+94 24 10 96 36 0 0 9 18 22 22 -8 -8
+104 10 18 94 64 0 0 14 28 24 22 -12 -10
+115 -8 25 84 98 2 0 18 38 22 20 -8 -4
+127 -26 28 58 152 8 0 24 44 20 24 12 18
+140 -42 28 27 224 20 0 24 46 34 30 56 58
+150 -56 27 16 256 27 0 14 38 52 40 56 58
+160 -63 27 13.5 269 30 0 8 28 72 54 26 30
+180 -65 27 13.5 271 30 0 6 22 84 62 5 3
+260 -65 27 13.5 271 30 0 6 20 82 60 5 3''')
+feet(m,'T','''
+R 0 5 -34 -12 -8 -8 0 5
+R 24 58 -6 3 30 116 3
+R ~ 40 62
+L 0 34 -36 14 10 40
+L @ 42 -42 -6 17
+L @ 48 -28 -26 15
+L 56 260 -4 -32 134 186
+L ~ 80 172
+R 74 260 20 31 150 178 6 0 5
+R ^ 120 4 150 1''')
+feet(m,'U','''
+R 0 98 33 13 178 176 0 15.5
+L 0 94 33 -13 180 180 0 15.5''')
+knees(m,'T');knees(m,'U');loosen(m,86);flight(m,160)
+GR=grips(m,s0,1.40,1.76,.46,.74,3.1)
+ARC=arc('''
+0 2 19 126
+20 4 24 131
+38 -4 32 141
+52 -20 32 145
+66 -36 22 139
+78 -46 8 128
+90 -52 -2 112
+102 -52 -10 96
+114 -46 -16 82
+126 -38 -18 72
+140 -28 -16 66
+155 -20 -12 64
+175 -14 -8 66
+260 -13 -7 67''')
+pull(m,ARC)
+m.own('U','L',s0+.90,s0+1.34,'chest',(.10,.46,1.10),30)
+m.touch(s0+.80,s0+.98,'shinR','shinR',.0,60)
+PL=planted(m,('T','L',58,260),('T','R',78,260),('U','L',0,70))
+SEED=('haraigoshi',.8)
+
+=====FILE fig/kataguruma.py=====
+from dsl import *
+# Kata-guruma. Kodokan cnHRhSy8yi4: side 5.1-7.5 s, behind 41.8-47.6 s, corner 62.6-68.2 s
+m=new(3.4)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+15 -50 0 90 0 2 0 2 0 4 20 20
+28 -52 -2 87 8 3 8 2 14 0 30 28
+39 -42 -7 82 24 12 28 18 40 14 40 40
+50 -32 -15 73 50 26 54 38 62 26 56 62
+63 -25 -24 62 74 38 80 54 84 34 84 90
+81 -21 -29 58 87 38 90 56 90 34 92 96
+103 -18 -28 62 90 34 92 50 90 28 84 86
+125 -17 -22 76 90 28 92 42 90 20 54 56
+143 -17 -17 85 90 22 92 36 90 16 34 36
+156 -17 -15 88 90 14 93 24 92 10 26 28
+165 -17 -14 89 90 10 96 16 98 -16 24 26 0 0
+173 -17 -13 89 91 8 100 14 104 -10 24 26 0 0
+182 -17 -11 89 92 8 104 20 106 28 24 26
+191 -17 -10 88 92 15 104 24 104 36 26 28
+200 -17 -9 87 91 22 100 38 100 54 28 32
+211 -17 -8 86 90 26 95 48 94 58 30 34
+230 -17 -8 86 90 25 92 46 90 56 28 32
+300 -17 -8 86 90 24 90 44 90 54 28 32''',wp=140)
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+15 40 0 92 3 0 0 0 3 15 15 0 0
+28 34 1 94 8 0 0 0 4 16 16 0 0
+39 30 1 95 11 0 0 2 6 16 16 0 0
+50 27 1 95 16 0 0 5 9 16 16 0 0
+63 22 1 95 27 0 0 10 16 18 18 0 0
+81 14 1 97 44 0 0 16 26 20 20 -6 -6
+103 5 2 101 60 0 0 18 30 22 22 -18 -18
+125 -4 3 116 75 0 0 16 30 22 22 -12 -14
+143 -10 4 133 86 0 0 12 28 20 20 -8 -10
+156 -20 6 140 93 0 0 10 26 18 18 -8 -8 14 14
+165 -42 8 138 106 0 0 12 28 18 18 -8 -6 30 30
+173 -58 12 116 128 2 0 16 34 24 24 -2 -2 30 34
+182 -63 22 88 160 4 0 20 40 30 30 8 8 22 26
+191 -60 32 58 198 6 0 24 46 30 32 32 36 12 14
+200 -54 40 30 238 8 0 22 46 36 40 62 60
+209 -50 45 16 262 10 0 14 36 50 48 58 54
+220 -50 46 13.5 270 12 0 7 26 76 60 22 24
+238 -50 46 13.5 271 12 0 6 22 84 62 5 3
+300 -50 46 13.5 271 12 0 6 20 82 60 5 3''',wp=100)
+feet(m,'T','''
+R 0 34 -34 -12 -8 2 0 13
+R 53 300 14 -6 55 92 4
+R ~ 66 80 82 90
+L 0 10 -36 14 10 12
+L 27 300 -57 -4 38 90
+L ~ 50 66 70 86''')
+feet(m,'U','''
+R 0 10 33 13 178 178 0 10
+R 27 106 24 15 178 176 3 16
+L 0 102 33 -13 180 180 0 16''')
+knees(m,'T');knees(m,'U');loosen(m,100);flight(m,209)
+GR=grips(m,s0,.33,2.26,.18,.42,3.5)
+ARC=arc('''
+0 2 19 126
+15 -4 22 138
+28 -10 25 153
+39 -12 28 160
+50 -20 34 152
+63 -38 40 126
+81 -50 39 102
+103 -55 34 94
+125 -55 34 102
+143 -52 34 112
+156 -58 34 110
+165 -70 36 98
+173 -72 40 84
+182 -62 48 78
+191 -50 52 74
+200 -34 51 70
+211 -20 47 66
+230 -16 45 64
+300 -15 45 64''')
+pull(m,ARC)
+# Tori's right arm goes between Uke's legs and holds the right thigh against the shoulder
+th=h['thighR']*.62+h['shinR']*.38+np.array((-.03,.10,0))
+m.link('T','handR',s0+.62,s0+1.74,'thighR',th,110,off=PC['R'])
+m.track('T','handR',K([(.40,(-.02,.0,1.05)),(.52,(.16,.02,.75))]),25)
+m.own('U','L',s0+.62,s0+1.72,'chest',(.16,.40,1.12),22)
+m.through(*UPPER)
+m.touch(s0+.84,s0+1.66,'uchest','pelvis',.0,40)
+cloth.FIST['T']=lambda t:(1,1-.7*ramp(t,s0+.33,s0+.42)+.45*ramp(t,s0+.58,s0+.70)-.4*ramp(t,s0+1.74,s0+1.84)+.65*ramp(t,s0+2.18,s0+2.28))
+PL=planted(m,('T','L',30,300),('T','R',56,300),('U','L',0,80))
+
+=====FILE fig/sukuinage.py=====
+from dsl import *
+# Sukui-nage. Kodokan vU6aJ2kFxoI: side 5.2-7.9 s, behind 36.8-47 s, front 22.4-26.2 s (on Uke's other side there)
+m=new(3.3)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+14 -42 4 89 -4 4 -4 5 -4 8 26 26
+30 -20 22 87 -30 5 -28 6 -36 8 30 34
+45 4 38 86 -62 5 -62 6 -70 8 34 36
+58 22 42 86 -92 6 -95 8 -100 8 34 36
+70 42 38 85 -125 8 -128 14 -125 12 36 40
+82 52 32 82 -155 14 -152 28 -150 24 42 44
+96 49 31 74 -168 24 -160 48 -156 38 62 64
+112 44 31 66 -170 32 -158 62 -152 40 80 82
+124 44 31 66 -166 30 -152 60 -146 38 80 82
+134 47 29 74 -156 20 -142 44 -136 28 60 62
+144 51 27 84 -142 8 -130 24 -124 14 36 38
+154 54 26 90 -128 -4 -118 4 -112 0 22 24
+164 56 25 92 -116 -10 -108 -6 -104 -4 20 20
+176 57 27 92 -106 -8 -100 -2 -98 8 20 20
+188 56 29 91 -98 -2 -94 8 -92 22 22 22
+200 56 31 90 -92 4 -90 18 -88 34 24 24
+215 56 32 90 -88 6 -88 22 -86 40 24 24
+245 56 32 90 -86 4 -86 13 -84 38 20 20
+300 56 32 90 -86 4 -86 12 -84 38 20 20''',wp=120)
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+60 42 0 92 1 0 0 0 3 14 14 0 0
+95 42 -1 92 2 0 0 0 5 14 14 0 0
+112 42 -2 92 -3 0 0 2 9 14 14 0 0
+124 42 -2 93 -8 0 0 4 14 16 16 0 0
+134 43 -3 99 -24 0 0 8 22 30 30 22 22
+144 44 -5 108 -48 0 0 12 28 38 38 40 40
+154 44 -8 114 -74 0 0 14 32 36 36 52 48
+164 43 -12 115 -96 0 0 14 34 32 32 58 52
+176 42 -18 106 -122 0 10 16 38 28 28 72 60
+188 43 -26 86 -154 0 34 20 42 28 28 84 72
+200 48 -32 60 -190 0 74 24 46 34 34 78 72
+210 58 -36 38 -224 0 116 22 46 42 40 62 62
+220 70 -38 20 -252 0 156 14 40 50 46 48 52
+229 78 -39 13.5 -267 0 177 8 30 62 52 24 28
+245 80 -39 13.5 -271 0 180 6 22 82 62 5 3
+300 80 -39 13.5 -271 0 180 6 20 82 60 5 3''',wp=80)
+feet(m,'T','''
+L 0 8 -36 14 10 0
+L 30 60 14 42 -50 -85
+L 82 300 64 8 -160 -84
+L ~ 112 -165 134 -150 160 -112 190 -90
+R 0 32 -34 -12 -8 -40 0 13
+R 56 300 40 44 -100 -70
+R ~ 82 -150 112 -165 134 -150 160 -110 190 -84''')
+feet(m,'U','''
+R 0 126 33 13 178 178 0 8
+L 0 126 33 -13 180 180 0 8''')
+knees(m,'T');knees(m,'U');loosen(m,122);flight(m,229)
+GR=grips(m,s0,.30,9,.62,.44,s0+.36)
+ARC=[(0,(.02,.19,1.26)),(.2,(.05,.24,1.24)),(.36,(.14,.34,1.20))]
+pull(m,ARC)
+# both hands scoop the thighs from the front: the left arm reaches across to the far one
+tl=h['thighL']*.42+h['shinL']*.58+np.array((.015,.105,0));tr=h['thighR']*.42+h['shinR']*.58+np.array((-.085,-.02,0))
+m.link('T','handL',s0+.98,s0+1.96,'thighL',tl,240,off=PC['L']);m.link('T','handR',s0+.98,s0+1.96,'thighR',tr,200,off=PC['R'])
+m.link('T','farmL',s0+.98,s0+1.60,'pelvis',(.185,-.07,.84),110);m.through(*UPPER,*[(a,b) for a in('uarmL','farmL','handL','uchest') for b in('pelvis','spine','thighL','thighR','chest')])
+m.track('T','handL',K([(.50,(.12,.22,1.05)),(.66,(.10,.02,.98)),(.82,(.12,-.06,.84)),(.92,(.18,-.20,.76))]),18)
+m.link('U','handR',s0+.84,s0+1.70,'chest',(-.04,-.10,1.52),16)
+m.own('U','L',s0+.60,s0+1.9,'chest',(.22,.36,1.16),20);m.own('U','R',s0+1.95,s0+2.9,'chest',(.18,-.32,1.02),20)
+m.own('T','L',s0+2.2,9,'chest',(.28,.20,1.02),20);m.own('T','R',s0+2.2,9,'chest',(.28,-.20,1.02),20)
+m.touch(s0+1.30,s0+1.66,'pelvis','pelvis',.0,40)
+cloth.FIST['T']=lambda t:(1-.8*ramp(t,s0+.36,s0+.46)+.35*ramp(t,s0+.92,s0+1.02),1-.8*ramp(t,s0+.30,s0+.40)+.35*ramp(t,s0+.92,s0+1.02))
+PL=planted(m,('T','L',84,300),('T','R',58,300),('U','L',0,115))
+
+=====FILE fig/ukiotoshi.py=====
+from dsl import *
+# Uki-otoshi. Kodokan 6H5tmncOY4Q: side 5.7-6.9 s, behind 18.4-21 s, front 31.4-34.4 s
+m=new()
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+18 -46 0 90 4 2 4 3 8 0 20 22
+29 -42 -2 88 8 4 8 4 14 -2 26 30
+40 -36 -5 85 16 4 18 4 26 -2 36 30
+50 -32 -8 82 28 4 34 4 44 0 46 28
+61 -28 -11 78 48 4 58 6 70 4 54 34
+72 -24 -15 74 76 6 88 12 100 12 58 48
+83 -20 -19 72 102 8 114 20 122 26 52 58
+92 -15 -21 73 122 10 132 26 136 36 44 60
+102 -9 -22 75 138 12 146 30 148 44 36 56
+111 -3 -22 77 148 14 154 34 154 50 32 52
+121 3 -22 79 154 14 158 36 158 52 32 48
+130 6 -22 80 156 13 160 36 160 54 30 46
+152 8 -22 81 158 12 161 34 160 52 30 44
+260 8 -22 81 158 11 161 33 160 52 30 42''')
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+18 41 0 92 2 0 0 0 3 15 15 0 0
+29 37 1 93 5 0 0 0 4 16 16 0 0
+40 32 2 94 8 0 0 1 5 16 16 0 0
+50 27 3 94 12 0 0 3 7 16 16 0 0
+61 20 5 95 20 0 0 6 11 16 18 0 0
+72 12 9 97 36 0 0 10 18 18 20 -6 -6
+83 3 14 101 57 0 0 14 26 22 24 -14 -14
+92 -7 19 99 82 0 0 17 34 24 24 -14 -14
+102 -20 26 88 114 4 0 20 38 22 22 -5 -5
+111 -31 32 66 152 12 0 24 42 22 24 10 14
+121 -41 39 38 200 22 0 24 46 28 32 38 42
+130 -48 44 22 236 29 0 18 44 42 40 66 64
+140 -53 48 15 260 33 0 11 34 58 48 62 60
+152 -55 50 13.5 270 35 0 7 26 76 58 28 30
+168 -55 50 13.5 271 35 0 6 22 84 62 5 3
+260 -55 50 13.5 271 35 0 6 20 82 60 5 3''')
+feet(m,'T','''
+L 0 14 -36 14 10 14
+L 31 88 -76 6 40 104
+L ~ 50 54 66 80
+L 106 260 -24 -24 140 152
+R 0 78 -32 -12 -8 58
+R ~ 40 4 60 30
+R 98 260 40 -24 122 144 6 0 4''')
+feet(m,'U','''
+R 0 28 33 13 178 178 0 10
+R 46 92 16 17 178 176 3 16
+L 0 86 33 -13 180 180 0 16''')
+knees(m,'T');knees(m,'U');loosen(m,82);flight(m,142)
+GR=grips(m,s0,.94,1.56,.46,.60,3.1)
+ARC=arc('''
+0 2 19 126
+18 0 22 129
+29 -8 24 132
+40 -20 27 130
+50 -34 30 120
+61 -48 32 104
+72 -58 32 90
+83 -61 30 78
+92 -58 27 70
+102 -50 23 64
+111 -42 19 60
+121 -33 16 59
+130 -26 15 60
+152 -18 14 61
+260 -17 14 62''')
+pull(m,ARC)
+m.own('U','L',s0+.68,s0+1.20,'chest',(.10,.42,1.02),45)
+PL=planted(m,('T','L',34,80),('U','L',0,60))
+
+=====FILE fig/sumiotoshi.py=====
+from dsl import *
+# Sumi-otoshi. Kodokan lLU9wv52ni0: side 5.7-6.9 s, behind Uke 16.4-18.6 s, front 27.4-30.3 s
+m=new()
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+12 -44 2 88 0 6 0 8 0 8 30 26
+23 -36 9 86 -4 10 -4 14 -4 8 32 40
+36 -20 20 83 -10 14 -8 22 -8 10 26 48
+46 -6 28 79 -16 16 -10 28 -8 14 22 56
+57 2 32 76 -20 18 -12 32 -10 20 24 64
+65 7 33 75 -22 18 -14 34 -12 24 24 66
+74 12 34 76 -24 17 -16 36 -14 28 24 62
+83 16 34 77 -26 16 -20 36 -18 30 22 58
+92 18 35 78 -28 16 -24 37 -22 34 22 56
+101 19 35 78 -30 18 -28 40 -26 40 22 56
+110 20 35 78 -32 20 -32 44 -30 46 24 58
+119 20 35 77 -34 22 -36 48 -34 52 26 60
+128 20 35 76 -36 24 -38 52 -36 56 26 62
+137 20 35 76 -36 25 -38 54 -36 60 26 62
+150 21 35 76 -36 24 -38 53 -36 60 26 60
+167 22 35 77 -36 23 -36 51 -36 58 26 58
+260 22 35 78 -34 22 -34 49 -36 56 26 56''')
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+23 42 0 92 0 0 0 0 2 14 14 0 0
+46 42 -1 92 -3 0 0 0 4 14 14 0 0
+57 43 -2 92 -8 0 0 0 8 15 16 0 0
+65 43 -3 92 -14 0 0 2 14 16 20 0 2
+74 43 -4 93 -25 0 0 6 20 20 24 4 8
+83 42 -5 97 -40 0 0 9 26 24 28 10 14
+92 42 -6 101 -58 0 0 11 30 26 28 18 22
+101 42 -7 104 -78 0 2 12 32 26 26 26 28
+110 42 -8 102 -99 2 8 14 34 26 26 34 34
+119 44 -9 94 -124 6 20 16 38 26 28 48 44
+128 49 -11 79 -156 12 44 20 42 28 28 68 62
+137 58 -14 55 -194 20 84 22 46 34 32 78 74
+147 71 -20 31 -231 32 132 20 46 44 38 66 64
+157 84 -26 18 -256 41 163 12 36 54 46 50 52
+167 92 -30 13.5 -268 45 178 8 28 66 54 26 28
+183 94 -31 13.5 -271 45 180 6 22 82 62 5 3
+260 94 -31 13.5 -271 45 180 6 20 82 60 5 3''')
+feet(m,'T','''
+L 0 14 -36 14 10 0
+L @ 25 -4 36 14
+L 37 260 56 46 -14 -22
+R 0 22 -34 -12 -8 -14
+R 46 260 -36 20 -30 -34 8 5 6''')
+feet(m,'U','''
+R 0 82 33 13 178 176 0 4
+L 0 74 33 -13 180 180 0 6''')
+knees(m,'T');knees(m,'U');loosen(m,72);flight(m,165)
+GR=grips(m,s0,1.16,1.74,.46,.58,3.1)
+ARC=arc('''
+0 2 19 126
+12 4 21 128
+23 11 27 130
+36 21 34 126
+46 29 39 117
+57 36 43 108
+74 42 43 100
+92 46 40 94
+110 50 34 86
+128 53 27 76
+147 55 20 66
+167 55 15 61
+260 54 15 62''')
+pull(m,ARC)
+m.own('U','L',s0+.72,s0+1.45,'chest',(.20,.42,1.16),22)
+m.touch(s0+.60,s0+.96,'chest','chest',.02,40)
+PL=planted(m,('T','L',40,260),('T','R',50,260),('U','L',0,60))
+
+=====FILE fig/ukigoshi.py=====
+from dsl import *
+from bases import *
+# Uki-goshi. Kodokan bPKwtB4lyOQ: side 5.9-7.4 s, behind 30.8-32.9 and 41.9-44.4 s
+T='''
+0 -47 0 91 0 3 0 4 0 6 15 16 0 0
+15 -41 1 88 8 5 6 8 8 8 30 26 0 0
+30 -28 5 87 32 5 24 6 32 4 30 32 0 0
+42 -16 8 86 62 4 50 4 66 2 32 40 0 -4
+52 -6 9 85 92 4 78 5 96 2 36 46 0 -10
+63 3 7 84 118 6 104 8 126 6 36 44 -4 -22
+74 8 4 84 132 8 124 10 146 10 34 38 -8 -32
+84 10 2 85 140 10 134 14 158 14 30 34 -10 -36
+94 11 1 86 150 13 146 20 168 20 26 28 -10 -34
+104 12 0 88 160 16 158 28 174 30 22 22 -8 -26
+115 12 0 89 168 18 168 34 176 42 20 20 -4 -14
+126 11 0 89 172 20 172 37 174 50 20 20 -2 -6
+138 10 0 89 172 20 172 39 170 54 22 22 0 0
+150 10 0 88 170 22 168 42 166 58 24 24 0 0
+165 10 0 88 168 23 164 44 162 58 24 24 0 0
+260 10 0 88 168 21 164 41 160 56 22 22 0 0'''
+U='''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+40 40 0 93 3 0 0 0 3 15 15 0 0
+60 36 3 94 7 0 0 1 4 16 15 0 0
+72 33 7 95 12 0 0 3 8 17 17 0 0
+82 30 9 97 19 0 0 6 12 20 20 -2 -2
+92 26 12 99 30 0 0 10 18 22 22 -6 -6
+102 21 16 101 47 0 6 14 26 24 24 -10 -10
+112 14 22 101 66 -4 18 16 32 24 24 -10 -10
+122 6 30 98 84 -10 44 18 38 24 24 -2 -4
+132 -5 38 88 96 -20 84 20 40 26 26 14 10
+142 -15 45 66 101 -32 126 18 40 30 32 38 32
+151 -22 50 40 100 -42 156 14 38 40 44 54 50
+160 -26 53 20 95 -48 173 10 32 58 54 46 48
+170 -28 54 13.5 91 -50 179 7 26 74 60 22 24
+184 -28 54 13.5 89 -50 180 6 22 82 64 5 3
+260 -28 54 13.5 89 -50 180 6 20 80 62 5 3'''
+A=mod(HIP_ARC,'90 -47 -1 107;102 -49 0 97;114 -46 4 87;126 -41 8 77;140 -35 8 69;155 -31 5 64;175 -30 3 64;260 -29 3 64')
+m,GR,ARC=hip(T,U,HIP_FT,HIP_FU,A,rel=.30,ur=.46,ul=.42,wc=16,wp=160,land=162)
+around(m,'''
+32 8 -26 112
+42 30 -30 108
+50 48 -22 106''','spine',(-.135,.05,1.07),.54,1.26,.30,1.76,w=220,elbow=('chest',(.03,.235,1.14),90))
+m.through(*UPPER)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+
+=====FILE fig/ogoshi.py=====
+from dsl import *
+from bases import *
+# O-goshi. Kodokan yhu1mfy2vJ4: side 6.1-7.5 s, behind 17.6-20.4 and 72.4-75 s
+m,GR,ARC=hip(HIP_T,HIP_U,HIP_FT,HIP_FU,HIP_ARC,wc=16,wp=160)
+# the right arm goes under Uke's left arm and round the waist
+around(m,'''
+32 8 -26 112
+42 30 -30 108
+50 48 -22 106''','spine',(-.135,.05,1.07),.56,1.30,.30,1.76,w=220,elbow=('chest',(.03,.235,1.14),90))
+m.through(*UPPER)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+
+=====FILE fig/koshiguruma.py=====
+from dsl import *
+from bases import *
+# Koshi-guruma. Kodokan SU7Id6uVJ44: side 5.6-6.9 s, behind 37.4-40 s, front 53-57 s
+T=mod(HIP_T,'74 13=-28 10=56 11=58;84 13=-32 10=50 11=52;94 13=-32',[(2,2,52,115)]);U=mod(HIP_U,'60 7=4 8=10;72 7=9 8=18;82 7=13 8=24;92 7=16 8=30')
+m,GR,ARC=hip(T,U,HIP_FT.replace('R 24 260 2 13','R 24 260 3 19').replace('L 65 260 3 -12','L 65 260 3 -7'),HIP_FU,HIP_ARC,wc=16,wp=160)
+# the right arm goes over Uke's left shoulder and round the neck
+around(m,'''
+30 6 -24 148
+40 26 -26 160
+49 44 -12 160''','neck',(-.10,-.06,1.50),.56,1.26,.24,1.76,elbow=('neck',(.0,.17,1.50),260),w=420)
+m.through(*UPPER)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+
+=====FILE fig/tsurikomigoshi.py=====
+from dsl import *
+from bases import *
+# Tsurikomi-goshi. Kodokan McfzA0yRVt4: behind 5.3-7 s, side 43.8-46.4 s
+T=mod(HIP_T,'''52 3=78 10=58 11=66
+63 3=68 10=80 11=84
+74 3=60 10=100 11=102
+84 3=57 5=18 7=16 10=106 11=108
+94 3=61 5=24 7=22 10=94 11=94
+104 3=74 5=38 7=38 10=62 11=62
+115 3=87 5=50 7=54 10=32 11=32''')
+U=mod(HIP_U,'72 4=8 3=95;82 4=13 1=33 3=96;92 4=26 1=29 3=98;102 4=46 1=23 3=102')
+A=mod(HIP_ARC,'38 -4 33 148;52 -18 34 152;66 -34 23 146;78 -42 8 132;90 -46 -4 116')
+m,GR,ARC=hip(T,U,HIP_FT,HIP_FU,A,rel=1.22,re=1.78,ur=.46,ul=.62,own=(.14,.42,1.14),wc=16,wp=160)
+m.through(*UPPER)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+
+=====FILE fig/tsurigoshi.py=====
+from dsl import *
+from bases import *
+# Tsuri-goshi. Kodokan 51Htlp7xEvE: side 5-7.5 s, behind Uke 30.8-34.4 s (left-handed there)
+m,GR,ARC=hip(HIP_T,HIP_U,HIP_FT,HIP_FU,HIP_ARC,rel=.20,ul=.24,own=(.20,.40,1.02),wc=16,wp=160)
+# the right hand goes over Uke's left arm, down the back, and takes the belt
+around(m,'''
+26 10 -28 148
+35 34 -32 146
+44 54 -22 126''','pelvis',(-.135,.055,1.015),.52,1.34,.20,1.78,w=240,fist=1.,elbow=('chest',(-.02,.245,1.24),90))
+m.through(*UPPER)
+PL=planted(m,('T','L',68,260),('U','L',0,70))
+
+=====FILE fig/utsurigoshi.py=====
+from dsl import *
+# Utsuri-goshi. Kodokan 4pQd_bEnlf0: side 5.4-7.6 s, front 47.4-55 s (mirrored: Uke attacks right-handed here, so Tori answers over the left hip)
+m=new(3.4)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16 0 0
+20 -46 0 90 0 2 0 2 0 4 18 18 0 0
+30 -46 0 87 0 3 0 4 0 6 24 24 0 0
+40 -46 0 81 0 6 -2 9 -4 10 38 38 0 0
+50 -44 0 74 0 10 -4 16 -8 12 56 56 0 0
+63 -41 0 67 -2 13 -6 24 -12 14 76 76 0 0
+74 -38 0 69 -2 10 -6 20 -12 10 70 70 0 0
+86 -35 0 81 -3 0 -4 4 -10 0 42 42 0 0
+98 -33 0 91 -6 -10 -6 -10 -10 -6 18 18 0 0
+110 -31 0 94 -12 -14 -14 -16 -18 -8 14 14 0 0
+122 -28 0 94 -30 -12 -30 -12 -36 -4 16 16 0 0
+134 -20 1 91 -64 -6 -58 -4 -66 4 24 26 2 6
+144 -10 1 87 -100 2 -88 6 -98 10 32 34 6 16
+153 -2 1 85 -126 8 -114 14 -124 16 32 34 8 28
+162 3 0 86 -142 14 -134 22 -144 26 28 28 8 28
+171 6 -1 87 -154 18 -150 32 -158 38 24 24 6 20
+180 7 -1 88 -162 20 -162 38 -166 46 22 22 3 10
+189 7 0 88 -166 22 -168 43 -168 52 22 22 0 2
+198 7 0 88 -168 23 -170 46 -168 56 24 24 0 0
+210 7 0 87 -168 24 -168 48 -166 60 26 26 0 0
+230 7 0 88 -168 22 -166 44 -164 58 24 24 0 0
+310 7 0 88 -168 21 -165 42 -162 56 22 22 0 0''',wc=10,wp=120)
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+12 39 0 92 1 0 4 0 3 16 14 0 0
+20 33 1 92 2 0 20 0 4 20 18 0 0
+30 20 2 90 2 0 66 2 5 24 24 0 0
+40 8 2 88 1 0 114 3 8 28 28 0 0
+50 2 1 84 -3 0 152 6 14 34 34 0 0
+63 1 1 81 -7 0 174 10 18 42 42 0 0
+74 1 1 84 -4 0 178 8 16 38 36 0 0
+86 -1 2 98 4 0 178 4 10 26 24 6 6
+98 -2 3 114 14 0 174 2 8 24 22 14 12
+110 -2 4 124 24 0 164 2 8 24 22 22 18
+122 2 4 126 28 0 142 4 12 24 24 20 16
+134 9 2 122 26 0 108 8 18 26 26 12 8
+144 17 -2 114 28 0 66 12 26 26 26 2 0
+153 22 -7 108 40 0 24 16 34 26 26 -8 -8
+162 18 -14 105 62 2 -4 20 40 26 26 -12 -12
+171 8 -23 101 86 8 -26 22 42 26 26 -6 -6
+180 -5 -32 92 108 14 -58 22 42 28 28 8 10
+189 -15 -39 74 120 24 -96 20 40 32 30 28 32
+198 -23 -46 48 116 34 -134 16 38 40 36 50 54
+207 -27 -51 24 104 42 -162 10 32 52 48 52 52
+216 -29 -53 13.5 93 48 -177 7 26 66 62 26 26
+230 -29 -53 13.5 89 50 -180 6 22 78 66 5 3
+310 -29 -53 13.5 89 50 -180 6 20 76 64 5 3''',wc=4,wp=90)
+feet(m,'T','''
+L 0 120 -36 14 10 -16
+L 141 310 1 -13 -92 -172
+L ~ 153 -124 165 -150
+R 0 136 -34 -13 -8 -56
+R @ 144 -30 10 15
+R @ 150 -12 20 15
+R 158 310 4 14 -140 -176''')
+feet(m,'U','''
+R 0 12 33 13 178 192 0 10
+R @ 21 18 6 14
+R 29 80 9 -10 242 358 3 14
+R ~ 42 300 54 338
+L 0 32 33 -13 180 236 0 13
+L @ 41 32 6 15
+L 50 78 9 13 326 360 5 14''')
+knees(m,'T');knees(m,'U');loosen(m,74);flight(m,208,hand='R')
+GR=grips(m,s0,.24,9,.20,.38,s0+.32)
+ARC=[(0,(.02,.19,1.26)),(.15,(.02,.20,1.26)),(.32,(-.02,.26,1.24))]
+pull(m,ARC)
+# the left arm stays round Uke's waist while Uke turns inside it: belly, side, back
+m.track('T','handL',K([(.40,(.0,.32,1.02)),(.48,(.12,.26,.98))]),25);m.track('T','handR',K([(.33,(-.10,-.32,1.10)),(.42,(.04,-.32,1.0)),(.50,(.12,-.20,.97))]),25)
+m.link('T','handL',s0+.56,s0+1.14,'spine',(.145,.045,1.08),220,off=PC['L']);m.link('T','handR',s0+.56,s0+1.20,'spine',(.145,-.045,1.03),200,off=PC['R'])
+m.link('T','handL',s0+1.26,s0+1.34,'spine',(.0,.19,1.08),120,off=PC['L']);m.link('T','handL',s0+1.46,s0+1.86,'spine',(-.135,-.03,1.07),200,off=PC['L'])
+m.link('T','farmL',s0+1.50,s0+1.84,'chest',(.03,-.235,1.14),80)
+# the right hand catches Uke's left sleeve and pulls it round
+sL=h['farmL']*.5+h['handL']*.5;nL=un(np.cross(FA['L'],EA['L']))
+m.grip('T','R',s0+1.40,3.5,'farmL',sL,-nL,out=.05,wn=.7,w=320);GR.append(('U','T','R',s0+1.40,3.5,sL+nL*.05,.075))
+m.track('T','handR',K([(1.40,(-.12,-.30,1.24)),(1.50,(-.28,-.20,1.18)),(1.60,(-.42,-.06,1.08)),(1.70,(-.47,-.0,.98)),(1.80,(-.46,-.05,.88)),(1.90,(-.41,-.09,.77)),(2.0,(-.35,-.08,.69)),(2.12,(-.31,-.05,.64)),(3.1,(-.29,-.03,.64))]),80,off=PC['R'])
+m.touch(s0+.60,s0+1.16,'chest','chest',.01,50);m.touch(s0+.62,s0+1.2,'pelvis','pelvis',.02,50);m.touch(s0+1.50,s0+1.72,'pelvis','pelvis',.01,50)
+m.own('U','R',s0+.38,s0+1.40,'chest',(.30,-.26,1.16),16);m.own('U','L',s0+.52,s0+1.30,'chest',(.30,.26,1.16),16);m.own('U','R',s0+1.44,s0+1.9,'chest',(.16,-.36,1.18),16)
+m.own('T','L',s0+2.1,9,'chest',(.32,.14,1.04),18)
+m.through(*UPPER)
+cloth.FIST['T']=lambda t:(1-.8*ramp(t,s0+.32,s0+.42)+.4*ramp(t,s0+.52,s0+.62)-.3*ramp(t,s0+1.88,s0+1.98),1-.8*ramp(t,s0+.24,s0+.34)+.4*ramp(t,s0+.52,s0+.62)-.3*ramp(t,s0+1.2,s0+1.28)+.7*ramp(t,s0+1.33,s0+1.42))
+PL=planted(m,('T','R',5,110),('T','L',146,310))
+
+=====FILE fig/ushirogoshi.py=====
+from dsl import *
+# Ushiro-goshi. Kodokan ORIYstuxYT8: side 5.4-7.5 s, behind 35.2-37.6 s
+m=new(3.3)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+21 -46 0 90 0 2 0 2 0 4 18 18
+32 -46 0 88 0 3 2 3 0 6 24 24
+43 -46 0 82 0 6 4 8 4 10 36 36
+54 -45 0 74 0 10 6 16 10 12 56 56
+70 -42 0 66 2 14 8 26 16 16 78 78
+92 -38 0 67 2 12 6 22 16 12 76 76
+106 -35 0 78 2 3 4 9 14 4 50 50
+117 -33 0 88 2 -7 2 -6 12 -4 26 26
+128 -32 0 93 4 -13 4 -16 12 -8 16 16
+139 -32 0 95 8 -15 10 -20 16 -6 14 14
+150 -33 0 94 14 -12 18 -15 24 2 14 14
+161 -34 -1 92 22 -4 30 -3 36 14 18 18
+172 -34 -2 90 32 8 42 16 48 30 22 24
+183 -34 -4 87 44 20 54 36 60 46 26 30
+194 -34 -6 84 52 28 62 52 66 58 30 36
+203 -34 -7 82 56 32 66 58 68 64 32 38
+213 -34 -7 82 58 32 68 58 70 64 32 38
+230 -34 -7 84 58 28 68 50 70 60 28 34
+300 -34 -7 84 58 26 68 46 70 58 26 32''',wc=9,wp=120)
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+12 40 0 92 0 0 2 0 3 16 14 0 0
+21 35 0 92 1 0 14 0 4 20 18 0 0
+32 23 2 90 2 0 56 2 5 24 24 0 0
+43 10 2 88 1 0 108 3 8 28 28 0 0
+54 3 1 84 -3 0 150 6 14 34 34 0 0
+70 0 1 80 -8 0 174 12 20 44 44 0 0
+92 0 1 82 -6 0 180 10 18 40 40 0 0
+106 -3 1 98 3 0 180 4 10 28 28 6 4
+117 -7 1 116 17 0 180 2 8 24 22 12 10
+128 -11 2 128 37 0 180 2 10 22 20 15 14
+139 -15 3 134 60 0 180 3 14 20 20 16 16
+150 -17 5 134 81 0 180 4 18 20 20 18 18
+161 -18 11 126 96 0 180 6 24 22 22 24 22
+172 -17 19 108 109 0 180 10 32 24 24 36 30
+183 -14 29 80 117 0 180 14 40 28 26 48 40
+194 -10 37 46 112 0 180 14 42 36 32 58 50
+204 -8 41 22 100 0 180 10 34 50 44 50 46
+214 -7 43 13.5 92 0 180 7 26 70 56 26 26
+230 -7 43 13.5 89 0 180 6 22 82 62 5 3
+300 -7 43 13.5 89 0 180 6 20 80 60 5 3''',wc=4,wp=90)
+feet(m,'T','''
+R 0 300 -36 -14 -8 30 0 0
+R ~ 60 -6 140 -4 170 10 200 28
+R ^ 128 0 139 3 150 2 165 0
+L 0 40 -36 14 10 6
+L 54 300 -22 17 6 66 4 0
+L ~ 140 10 160 24 185 48 205 62
+L ^ 66 0 128 0 139 3 150 2 165 0''')
+feet(m,'U','''
+R 0 12 33 13 178 192 0 10
+R @ 22 18 6 14
+R 31 100 9 -10 242 358 3 14
+R ~ 45 300 58 338 75 354
+L 0 34 33 -13 180 236 0 13
+L @ 44 32 6 15
+L 54 98 9 13 326 360 5 14
+L ~ 66 350''')
+knees(m,'T');knees(m,'U');loosen(m,92);flight(m,206)
+GR=grips(m,s0,.26,9,.20,.40,s0+.34)
+ARC=[(0,(.02,.19,1.26)),(.15,(.02,.20,1.26)),(.34,(-.02,.26,1.24))]
+pull(m,ARC)
+# both arms go round Uke's waist from behind, hands in front
+m.track('T','handL',K([(.44,(.02,.32,1.02)),(.52,(.14,.24,.98))]),25);m.track('T','handR',K([(.36,(-.10,-.32,1.10)),(.46,(.06,-.32,1.0)),(.54,(.14,-.20,.97))]),25)
+m.link('T','handL',s0+.60,s0+1.90,'spine',(.145,.045,1.08),240,off=PC['L']);m.link('T','handR',s0+.60,s0+1.90,'spine',(.145,-.045,1.03),240,off=PC['R'])
+m.link('T','farmL',s0+.60,s0+1.84,'spine',(-.02,.20,1.10),50);m.link('T','farmR',s0+.60,s0+1.84,'spine',(-.02,-.20,1.06),50)
+m.touch(s0+.64,s0+1.70,'chest','chest',.01,50);m.touch(s0+.70,s0+1.55,'pelvis','pelvis',.02,50)
+m.own('U','R',s0+.40,s0+1.70,'chest',(.30,-.26,1.16),16);m.own('U','L',s0+.56,s0+1.74,'chest',(.30,.26,1.16),16)
+m.own('T','L',s0+2.12,9,'chest',(.32,.16,1.04),18);m.own('T','R',s0+2.12,9,'chest',(.32,-.16,1.04),18)
+m.own('U','R',s0+1.9,9,'chest',(.18,-.30,1.04),18)
+m.through(*UPPER)
+cloth.FIST['T']=lambda t:(1-.8*ramp(t,s0+.34,s0+.44)+.55*ramp(t,s0+.56,s0+.66)-.45*ramp(t,s0+1.9,s0+2.0),1-.8*ramp(t,s0+.26,s0+.36)+.55*ramp(t,s0+.56,s0+.66)-.45*ramp(t,s0+1.9,s0+2.0))
+PL=planted(m,('T','R',5,120),('T','L',58,120),('U','R',36,90))
+
+=====FILE fig/tomoenage.py=====
+from dsl import *
+from bases import *
+# Tomoe-nage. Kodokan 880WbHvHv6A: side 5.9-7.8 s, other side 17.6-19.4 s
+m=new(3.2)
+tori(m,TO_T,wc=8,wp=120);uke(m,TO_U,wc=4,wp=80)
+feet(m,'T',TO_FT);feet(m,'U',TO_FU)
+# the sole goes on Uke's lower belly, then the leg straightens and stays up
+m.track('T','footR',K([(.86,(-.12,-.09,.42)),(.92,(.0,-.05,.66)),(1.46,(-.44,-.06,.90)),(1.56,(-.36,-.09,.96)),(1.8,(-.26,-.10,.97)),(2.9,(-.22,-.10,.96))]),40)
+knees(m,'T');knees(m,'U');loosen(m,96)
+m.sole('T','R',s0+.96,s0+1.38,'pelvis',(.125,-.02,.985),(1,0,0),w=420,wn=.6)
+flight(m,176,sl=(.10,.55))
+GR=grips(m,s0,1.72,9,1.0,1.12,3.3)
+ARC=arc(TO_ARC);pull(m,ARC)
+m.own('U','L',s0+1.24,s0+1.62,'chest',(.30,.34,1.36),18);m.own('T','R',s0+1.84,9,'chest',(.10,-.30,1.42),16)
+PL=planted(m,('T','L',40,300),('U','L',0,90))
+
+=====FILE fig/sumigaeshi.py=====
+from dsl import *
+from bases import *
+# Sumi-gaeshi. Kodokan 5VhduA5xkbA: side 6.9-8.5 s, other side 21.8-25 s
+T=mod(TO_T,'''92 10=112
+101 10=106
+110 10=98
+119 10=84
+128 10=60
+138 10=38
+147 10=26''',[(0,0,0,0)])
+U=mod(TO_U,'''41 7=6 8=9
+55 4=15 7=10 8=14
+69 4=24 7=14 8=20
+80 4=32 7=17 8=24
+92 4=44 3=91 7=18 8=28
+101 4=60 3=92
+110 4=78 3=96
+119 4=102 3=101
+128 4=130 3=102
+138 3=92''')
+m=new(3.2)
+tori(m,T,wc=8,wp=120);uke(m,U,wc=4,wp=80)
+feet(m,'T',TO_FT.replace('12 7','10 6'));feet(m,'U',TO_FU)
+m.track('T','footR',K([(.86,(-.06,-.10,.30)),(.93,(.08,-.10,.44)),(1.52,(-.48,-.12,.88)),(1.62,(-.40,-.12,.92)),(1.85,(-.30,-.11,.93)),(2.9,(-.26,-.11,.92))]),40)
+knees(m,'T');knees(m,'U');loosen(m,96)
+# the instep hooks under Uke's left thigh from the inside and lifts it
+m.link('T','footR',s0+.98,s0+1.44,'thighL',h['thighL']*.42+h['shinL']*.58+np.array((-.045,-.075,0)),260,off=h['footR']+np.array((.07,0,.0)))
+flight(m,176,sl=(.10,.55))
+GR=grips(m,s0,1.72,9,1.0,1.12,3.3)
+ARC=arc(TO_ARC);pull(m,ARC)
+m.own('U','L',s0+1.24,s0+1.62,'chest',(.30,.34,1.36),18);m.own('T','R',s0+1.84,9,'chest',(.10,-.30,1.42),16)
+PL=planted(m,('T','L',40,300),('U','L',0,90))
+
+=====FILE fig/uranage.py=====
+from dsl import *
+# Ura-nage. Kodokan Fgi9b8DJ5sQ: side 6.5-8.8 s, corner 11.3-15.8 s
+m=new(3.3)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16
+15 -45 0 90 0 3 0 4 0 6 20 20
+30 -40 0 86 0 6 0 9 0 8 30 32
+42 -34 0 78 0 12 0 20 4 10 48 50
+54 -29 0 70 2 16 2 30 8 12 70 72
+70 -26 0 65 2 16 4 30 10 10 80 82
+88 -26 0 66 2 14 4 26 10 8 78 80
+100 -26 0 76 2 2 4 8 8 -4 56 58
+112 -29 0 88 2 -16 4 -16 6 -16 30 32
+124 -37 1 92 2 -34 6 -40 6 -34 18 20
+135 -48 2 84 2 -52 8 -62 8 -50 22 24
+146 -62 3 66 2 -68 8 -78 8 -62 34 36
+157 -76 3 42 2 -80 6 -88 8 -66 74 52
+167 -84 3 22 0 -87 4 -91 6 -66 88 60
+178 -88 3 14 0 -90 2 -91 4 -68 95 62
+195 -89 3 13.5 0 -91 0 -91 0 -72 96 61
+300 -90 3 13.5 0 -91 0 -90 0 -76 94 60''',wc=9,wp=120)
+uke(m,'''
+0 42 0 92 0 0 0 0 2 14 14 0 0
+12 38 0 92 1 0 2 0 3 18 14 0 0
+22 30 0 92 1 0 22 0 4 22 20 0 0
+32 20 1 91 0 0 60 2 5 24 26 0 0
+42 12 1 88 -2 0 92 6 10 30 30 0 0
+54 8 1 83 -6 0 108 12 18 42 42 0 0
+70 7 1 80 -8 0 112 14 22 48 48 0 0
+88 7 1 82 -6 0 112 12 18 44 44 0 0
+100 5 1 96 4 0 112 6 10 28 28 8 8
+112 -1 2 116 22 0 108 4 8 24 24 14 12
+124 -14 5 132 46 0 98 6 12 24 24 18 14
+135 -36 10 138 74 0 82 10 20 24 24 20 14
+146 -64 16 126 106 0 60 14 28 24 26 20 18
+157 -96 22 100 142 0 38 18 36 24 28 24 28
+167 -128 27 68 180 0 20 22 44 26 30 36 42
+178 -158 31 38 220 0 8 22 46 34 34 56 58
+188 -180 34 18 252 0 2 14 38 46 42 50 52
+198 -192 35 13.5 268 0 0 8 28 64 54 26 28
+212 -195 35 13.5 271 0 0 6 22 82 64 5 3
+300 -195 35 13.5 271 0 0 6 20 80 62 5 3''',wc=4,wp=90)
+feet(m,'T','''
+L 0 22 -36 14 10 4
+L 36 300 -15 17 2 4 4 0
+L ^ 60 0 118 1 128 4 145 6 165 3 190 0
+R 0 300 -32 -15 -8 -4 0 0
+R ^ 60 0 118 1 128 4 145 6 165 3 190 0''')
+feet(m,'U','''
+R 0 14 33 13 178 200 0 11
+R 31 94 -3 -8 268 291 3 14
+L 0 24 33 -13 180 214 0 11
+L 41 92 21 -10 276 291 3 14''')
+knees(m,'T');knees(m,'U');loosen(m,86);flight(m,192,sl=(-.02,.46))
+GR=grips(m,s0,.28,9,.22,.40,s0+.34)
+ARC=[(0,(.02,.19,1.26)),(.15,(.02,.21,1.26)),(.34,(.02,.28,1.22))]
+pull(m,ARC)
+# left arm round Uke's back, right hand flat on the belly
+m.track('T','handL',K([(.42,(.10,.30,1.06)),(.50,(.20,.22,1.0))]),25);m.track('T','handR',K([(.36,(-.10,-.26,1.12)),(.46,(-.02,-.24,1.0)),(.54,(.04,-.20,.94))]),25)
+m.link('T','handL',s0+.56,s0+1.62,'spine',(-.115,.09,1.07),240,off=PC['L']);m.link('T','handR',s0+.58,s0+1.62,'spine',(.15,-.03,1.02),220,off=PC['R'])
+m.touch(s0+.60,s0+1.55,'chest','chest',.01,50);m.touch(s0+.64,s0+1.35,'pelvis','pelvis',.02,50)
+m.link('U','handR',s0+.56,s0+1.30,'chest',(-.13,.05,1.40),20);m.own('U','L',s0+.50,s0+1.6,'chest',(.26,.30,1.16),16);m.own('U','R',s0+1.5,9,'chest',(.18,-.32,1.06),18)
+m.own('T','L',s0+1.86,9,'chest',(.16,.34,1.06),14);m.own('T','R',s0+1.86,9,'chest',(.16,-.34,1.06),14)
+m.through(*UPPER)
+cloth.FIST['T']=lambda t:(1-.8*ramp(t,s0+.34,s0+.44)+.4*ramp(t,s0+.52,s0+.62)-.3*ramp(t,s0+1.72,s0+1.84),1-.8*ramp(t,s0+.28,s0+.38)+.1*ramp(t,s0+.52,s0+.62)-.1*ramp(t,s0+1.72,s0+1.84))
+PL=planted(m,('T','L',40,110),('T','R',5,110),('U','L',44,80))
+
+=====FILE fig/yokootoshi.py=====
+from dsl import *
+# Yoko-otoshi. Kodokan MnNG67pF_a0: side 6.8-8.8 s, other side 21.6-24.9 s
+m=new(3.1)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16 0 0 0 0
+18 -45 2 89 -2 3 -2 4 0 6 24 24 0 0 0 0
+30 -42 6 84 -5 2 -4 8 0 8 36 32 0 0 0 0
+42 -38 10 72 -8 0 -6 12 -2 10 66 32 0 0 0 0
+53 -35 13 54 -12 -6 -10 10 -4 10 92 26 0 0 0 0
+64 -33 15 36 -15 -18 -13 4 -6 8 110 20 0 0 4 4
+74 -32 17 23 -18 -34 -16 -12 -8 2 119 16 0 0 10 10
+84 -33 19 16 -20 -52 -18 -32 -10 -10 118 14 0 0 18 20
+94 -35 21 14.5 -21 -70 -20 -54 -14 -26 115 14 0 0 26 30
+104 -36 22 14.5 -22 -82 -22 -72 -18 -42 113 14 0 0 30 36
+115 -36 23 14.5 -22 -88 -23 -84 -22 -58 112 14 0 0 30 36
+126 -36 23 14 -22 -90 -24 -90 -24 -70 112 15 0 0 26 32
+140 -36 23 14 -22 -91 -24 -91 -26 -78 112 16 0 0 20 26
+165 -36 23 14 -22 -91 -24 -91 -26 -80 112 18 0 0 16 20
+280 -36 23 14 -22 -91 -24 -90 -26 -80 112 18 0 0 14 18''',wc=9,wp=120)
+uke(m,'''
+0 42 0 92 0 62 62 0 2 14 14 0 0
+20 40 0 92 2 62 62 0 3 15 15 0 0
+34 37 1 93 5 62 62 1 4 16 16 0 0
+48 33 4 93 10 62 60 3 7 16 16 0 0
+60 28 9 92 17 62 56 5 11 18 18 0 0
+72 22 17 91 27 62 50 9 17 20 20 0 0
+84 14 29 91 43 62 42 14 25 24 22 0 0
+94 4 44 92 63 62 34 18 32 26 24 -4 -6
+104 -8 62 91 90 62 26 22 40 26 26 4 0
+115 -22 83 84 126 62 18 26 46 26 28 26 24
+126 -35 104 70 162 62 11 28 48 26 30 48 48
+137 -46 121 50 196 62 5 27 48 28 30 60 58
+148 -55 133 30 230 62 2 22 46 34 34 58 58
+158 -60 140 17 257 62 0 13 36 46 42 46 48
+168 -62 142 13.5 269 62 0 8 28 64 54 24 26
+182 -62 142 13.5 271 62 0 6 22 82 64 5 3
+280 -62 142 13.5 271 62 0 6 20 80 62 5 3''',wc=4,wp=80)
+feet(m,'T','''
+L 0 28 -36 14 10 10 0 6
+R 0 14 -34 -12 -8 -6
+R 30 280 10 -14 0 0 3 0''')
+feet(m,'U','''
+R 0 98 33 13 178 160 0 13
+L 0 88 33 -13 180 160 0 16''')
+# the left leg slides out along the outside of Uke's right foot
+m.track('T','footL',K([(.38,(-.10,.27,.09)),(.50,(.16,.32,.08)),(.62,(.36,.34,.08)),(.76,(.45,.34,.08)),(1.2,(.44,.33,.085)),(2.8,(.42,.32,.085))]),90)
+knees(m,'T');knees(m,'U');loosen(m,82);flight(m,162,sl=(.05,.52))
+GR=grips(m,s0,1.24,9,.60,1.0,3.2)
+ARC=arc('''
+0 2 19 126
+18 -2 22 126
+30 -8 26 122
+42 -14 30 113
+53 -18 34 101
+64 -21 38 90
+74 -23 43 80
+84 -25 50 72
+94 -28 58 67
+104 -33 67 62
+115 -38 76 56
+126 -42 83 48
+137 -44 88 40
+148 -45 92 33
+165 -44 95 27
+280 -44 95 25''')
+pull(m,ARC)
+m.own('U','L',s0+1.12,s0+1.46,'chest',(.28,.36,1.30),18);m.own('T','R',s0+1.36,9,'chest',(.22,-.26,1.12),16)
+PL=planted(m,('T','R',34,280),('U','L',0,70))
+
+=====FILE fig/taniotoshi.py=====
+from dsl import *
+# Tani-otoshi. Kodokan 3b9Me3Fohpk: side 7.2-8.8 s, corner 13.2-16.4 s, behind Uke 33.4-35.2 s
+m=new(3.1)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 16 0 0 0 0
+14 -42 5 89 -6 4 -6 6 -6 8 26 26 0 0 0 0
+28 -28 17 86 -18 6 -16 9 -18 8 30 34 0 0 0 0
+42 -8 31 84 -38 7 -34 12 -36 8 32 34 0 0 0 0
+56 12 41 82 -62 7 -56 14 -58 8 36 36 0 0 0 0
+68 28 46 79 -84 7 -76 14 -78 8 56 40 0 0 0 0
+78 38 49 71 -98 6 -88 14 -88 8 78 32 0 0 0 0
+88 46 51 58 -108 4 -98 14 -96 8 98 22 0 0 0 0
+97 51 53 42 -116 -2 -106 10 -102 8 113 16 0 0 6 4
+106 54 54 27 -122 -14 -112 0 -106 6 119 14 0 0 12 10
+115 56 55 17 -126 -32 -116 -16 -108 2 114 14 0 0 18 18
+125 58 56 14.5 -129 -52 -120 -38 -110 -8 106 14 0 0 22 26
+136 59 57 14 -131 -70 -124 -60 -114 -26 100 14 0 0 22 30
+148 60 57 14 -132 -82 -128 -76 -118 -46 96 15 0 0 20 28
+162 60 57 14 -132 -88 -130 -86 -122 -62 94 16 0 0 18 24
+280 60 57 14 -132 -89 -130 -88 -124 -70 92 18 0 0 16 20''',wc=9,wp=120)
+uke(m,'''
+0 42 0 92 0 -25 -25 0 2 14 14 0 0
+40 42 0 92 0 -25 -25 0 2 14 14 0 0
+60 43 0 92 -3 -25 -25 0 4 14 14 0 0
+74 44 1 92 -8 -25 -25 2 8 15 15 0 0
+86 47 2 91 -15 -25 -24 4 14 18 18 0 0
+96 52 3 88 -24 -25 -22 7 20 26 26 4 4
+106 60 5 80 -36 -25 -20 10 26 38 38 14 12
+116 71 8 64 -50 -25 -17 13 32 46 44 28 24
+126 82 11 42 -66 -25 -13 15 36 46 44 46 42
+136 90 13 23 -82 -25 -10 14 38 42 40 62 58
+146 94 14 15 -94 -25 -8 11 36 38 38 70 66
+157 96 14 13.5 -99 -25 -6 10 34 38 38 66 62
+172 97 14 13.5 -95 -25 -4 8 28 48 46 50 46
+190 97 14 13.5 -91 -25 -2 6 24 64 58 38 36
+210 97 14 13.5 -89.5 -25 -2 6 22 78 66 22 20
+280 97 14 13.5 -89.5 -25 -2 6 20 76 62 18 16''',wc=4,wp=80)
+feet(m,'T','''
+L 0 9 -36 14 10 0
+L 25 58 4 48 -34 -78
+R 0 27 -34 -12 -8 -34 0 13
+R @ 36 -20 14 15
+R 44 280 9 31 -62 -118
+R ~ 70 -84 95 -110''')
+feet(m,'U','''
+R 0 102 33 13 178 176 0 0
+R ^ 60 0 85 0
+L 0 98 33 -13 180 182 0 0
+L ^ 60 0 85 0''')
+# the left leg slides behind both of Uke's heels
+m.track('T','footL',K([(.68,(.32,.62,.10)),(.78,(.56,.44,.08)),(.87,(.73,.16,.08)),(.96,(.78,-.08,.08)),(1.06,(.80,-.20,.08)),(1.3,(.80,-.22,.08)),(2.8,(.79,-.21,.08))]),90)
+knees(m,'T');knees(m,'U');loosen(m,92);flight(m,140,sl=(.08,.52))
+GR=grips(m,s0,1.16,9,.62,.86,3.2)
+ARC=arc('''
+0 2 19 126
+14 4 25 126
+28 10 34 124
+42 18 42 118
+56 26 48 112
+68 33 50 107
+78 39 51 101
+88 46 52 93
+97 53 53 84
+106 61 53 73
+115 69 53 61
+125 78 54 50
+136 86 55 42
+148 91 56 37
+165 93 57 34
+280 93 57 33''')
+pull(m,ARC)
+m.own('U','L',s0+.94,s0+1.24,'chest',(.26,.34,1.20),18);m.own('T','R',s0+1.3,9,'chest',(.24,-.24,1.12),16)
+m.touch(s0+.60,s0+1.05,'chest','chest',.02,40)
+PL=planted(m,('T','R',47,280),('U','R',0,95))
+
+=====FILE fig/hanemakikomi.py=====
+from dsl import *
+from bases import *
+# Hane-makikomi. Kodokan 6CRBGLGz9j8: side 5.9-7.7 s, behind Uke 45.8-48.6 s, other side 24.8-33.2 s (left-handed there)
+m=new(3.2)
+tori(m,'''
+0 -47 0 91 0 3 0 4 0 6 15 17 0 0 0 0
+15 -40 -1 90 8 4 7 5 8 6 43 24 0 0 0 0
+30 -29 0 88 32 3 26 3 36 2 31 33 0 0 0 0
+45 -20 0 87 66 2 56 2 85 1 30 48 0 0 0 0
+58 -10 -2 86 105 4 98 4 130 5 38 58 0 0 0 0
+70 0 -3 85 140 10 138 14 164 12 64 48 0 0 0 0
+80 6 -3 85 158 18 162 27 184 22 84 44 0 0 0 0
+90 10 -4 88 167 31 176 41 194 32 82 42 0 0 0 0
+100 13 -4 91 172 43 184 53 200 42 66 36 0 0 0 0
+110 12 -1 92 178 56 192 68 204 58 46 28 0 0 4 8
+120 9 5 88 184 70 200 84 208 74 30 24 0 0 14 22
+130 6 12 78 190 84 206 98 212 88 28 26 0 0 30 42
+140 9 20 62 194 96 208 108 214 96 34 32 0 0 50 66
+150 14 27 44 196 98 206 106 210 98 50 56 0 0 72 90
+160 19 32 28 197 78 202 78 204 66 58 70 0 0 92 108
+172 23 35 18 198 68 198 62 198 48 64 80 0 0 108 120
+190 24 36 15 198 62 198 52 196 38 66 84 0 0 114 124
+290 24 36 14.5 198 60 197 50 194 34 66 84 0 0 114 124''',wc=7,wp=90)
+uke(m,'''
+0 42 0 92 0 0 0 0 2 16 13 0 0
+45 40 0 93 3 0 0 0 3 14 15 0 0
+60 37 1 94 7 0 0 1 4 16 16 0 0
+75 33 2 96 13 0 0 4 9 20 18 0 0
+85 29 4 99 22 5 0 8 15 22 22 -4 -4
+95 25 8 102 34 10 0 13 22 28 26 -8 -8
+105 20 14 106 52 16 0 17 30 32 30 -10 -10
+115 11 21 106 78 22 0 20 38 24 26 -10 -8
+125 -2 28 97 111 29 0 22 42 20 20 0 4
+135 -18 34 77 149 36 0 26 46 24 26 26 28
+145 -33 39 52 190 43 0 26 46 30 34 52 54
+155 -46 43 29 232 49 0 20 42 46 44 62 60
+164 -54 45 17 260 52 0 11 32 64 52 40 44
+174 -57 46 14 270 52 0 6 24 80 60 16 20
+190 -57 46 13.5 272 52 0 4 18 84 64 5 3
+290 -57 46 13.5 272 52 0 4 16 82 62 5 3''',wc=4,wp=80)
+feet(m,'T','''
+R 0 3 -36 -12 -8 -8 0 4
+R @ 9 -30 -7 13
+R @ 16 -12 -1 13
+R 24 66 9 5.5 34 134 3 12
+R ~ 42 64 58 112
+L 0 44 -40 14 12 48 0 14.5
+L @ 52 -42 -2 17
+L @ 60 -20 -19 20
+L @ 68 3 -22 17
+L 77 126 2 -11 164 186 5 10
+L ~ 110 180''')
+feet(m,'U','''
+R 0 92 34 13 178 176 0 15.5
+L 0 96 31 -13 180 180 0 15.5''')
+knees(m,'T');knees(m,'U');loosen(m,88);m.wz['T']=np.maximum(m.wz['T'],np.clip((m.t-s0-1.25)*8.,.04,6.));flight(m,166,sl=(.10,.55))
+# the springing leg, as in hane-goshi; then it carries on over as Tori rolls
+m.track('T','footR',K([(.70,(.16,.0,.20)),(.78,(.20,-.05,.24)),(.86,(.28,-.06,.31)),(.94,(.46,-.05,.44)),(1.02,(.68,.0,.62))]),520)
+m.track('T','shinR',K([(.72,(.12,.27,.50)),(.80,(.14,.32,.52)),(.88,(.19,.34,.57)),(.96,(.30,.34,.67)),(1.04,(.43,.31,.78))]),160)
+m.track('U','shinR',K([(.62,(.30,.15,.51)),(.80,(.27,.16,.52)),(.92,(.27,.17,.57)),(1.0,(.36,.18,.68))]),160)
+m.track('T','footR',K([(1.12,(.88,.07,.86)),(1.22,(.92,.16,1.02)),(1.32,(.90,.24,1.04)),(1.42,(.86,.36,.86)),(1.52,(.88,.46,.56)),(1.62,(.92,.54,.28)),(1.74,(.94,.58,.12)),(2.9,(.94,.58,.09))]),55)
+m.track('T','footL',K([(1.34,(.16,-.04,.22)),(1.44,(.38,.10,.42)),(1.54,(.62,.24,.40)),(1.64,(.76,.34,.24)),(1.76,(.84,.40,.13)),(2.9,(.86,.41,.10))]),55)
+GR=grips(m,s0,.90,9,.42,.76,3.3)
+ARC=arc(HIP_ARC)[:9];pull(m,ARC)
+# the right arm lets go, swings over Uke's right arm and clamps it in the armpit
+m.track('T','handR',K([(.96,(-.10,.14,1.66)),(1.04,(-.30,.18,1.46)),(1.12,(-.46,.12,1.12))]),30,off=PC['R'])
+m.link('U','farmR',s0+1.06,9,'chest',(.19,-.11,1.27),110);m.own('T','R',s0+1.10,9,'chest',(.34,.08,1.17),40);m.own('T','R',s0+1.10,9,'chest',(.20,-.25,1.19),40,part='farm')
+m.own('U','L',s0+.88,s0+1.40,'chest',(.18,.44,1.12),25)
+m.touch(s0+.78,s0+1.16,'pelvis','pelvis');m.touch(s0+.82,s0+1.14,'chest','chest',.01);m.touch(s0+.82,s0+1.0,'shinR','shinR',.0,60);m.touch(s0+.84,s0+1.12,'thighR','thighR',.0,80);m.touch(s0+1.4,9,'uchest','chest',.01,40)
+cloth.FIST['T']=lambda t:(1,1-.8*ramp(t,s0+.90,s0+1.0)+.5*ramp(t,s0+1.2,s0+1.35))
+m.through(*[(a,b) for a in('thighR','thighL','pelvis','spine','chest','uchest','uarmR','farmR','handR','farmL','handL') for b in('uarmR','farmR','handR')])
+PL=planted(m,('T','L',84,115),('U','L',0,80))
+SEED=('haraigoshi',.7);FREE=[('T',s0+.95,9),('U',s0+1.15,9)]
+
 =====FILE fig/drafts.sh=====
 for f in "$@";do python3 build.py $f draft > n_$f.log 2>&1;done
 
@@ -1689,6 +3099,29 @@ async def main():
       for a in look:
         d=await pg.evaluate("([id,t,a,e,s])=>{const c=document.getElementById('c');FIG.draw(c,id,t,{az:a,el:e},s);return c.toDataURL('image/jpeg',.9)}",[id,t,a[0],a[1],step]);im=Image.open(io.BytesIO(base64.b64decode(d.split(',')[1]))).resize((W,H));ImageDraw.Draw(im).text((4,3),f'{id} {t:.2f} {a}',fill='black');ims.append(im)
   o=Image.new('RGB',(C*W,-(-len(ims)//C)*H));[o.paste(im,((k%C)*W,(k//C)*H)) for k,im in enumerate(ims)];o.save('strip.jpg',quality=88);print(o.size);await b.close()
+asyncio.run(main())
+
+=====FILE t/steps.py=====
+# draws the four steps of each listed card with their marks, straight from fig.js: steps.py "id,id,..." [az shift] -> steps.jpg
+import asyncio,sys,base64,io
+from playwright.async_api import async_playwright
+from PIL import Image,ImageDraw
+N=sys.argv[1].split(',');D=float(sys.argv[2]) if len(sys.argv)>2 else 0;W,H=234,200;C=8
+async def main():
+ async with async_playwright() as p:
+  b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']);pg=await b.new_page();pg.on('pageerror',lambda e:print('ERR',e))
+  async def rt(r):
+    f=r.request.url.split('/')[-1]
+    if f=='x':await r.fulfill(body='<canvas id=c width=560 height=480></canvas><script src=three.min.js></script><script src=fig.js></script>',content_type='text/html')
+    else:
+      try:await r.fulfill(path='@@ROOT@@/app/'+f)
+      except Exception:await r.abort()
+  await pg.route('**/*',rt);await pg.goto('http://localhost/x');ims=[]
+  for id in N:
+    await pg.evaluate("id=>FIG.load(id).then(()=>1)",id)
+    for s in range(4):
+      d=await pg.evaluate("([id,s,D])=>{const c=document.getElementById('c'),q=FIG.steps(id)[s],k=q.look||[0,0];FIG.draw(c,id,q.t,{az:k[0]+D,el:k[1]},s);return c.toDataURL('image/jpeg',.9)}",[id,s,D]);im=Image.open(io.BytesIO(base64.b64decode(d.split(',')[1]))).resize((W,H));ImageDraw.Draw(im).text((4,3),f'{id} {s+1}',fill='black');ims.append(im)
+  o=Image.new('RGB',(C*W,-(-len(ims)//C)*H));[o.paste(im,((k%C)*W,(k//C)*H)) for k,im in enumerate(ims)];o.save('steps.jpg',quality=86);print(o.size);await b.close()
 asyncio.run(main())
 
 =====FILE t/cmp.py=====
