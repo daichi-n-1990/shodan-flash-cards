@@ -2,7 +2,7 @@
 
 Flash cards for the 60 judo techniques on the Judo Canada Shodan grading list. Each card has the name read aloud, the meaning, how the technique works, what it gets confused with, and an animation you can slow down and turn. There is also an examiner mode for two training partners, and a searchable list.
 
-All 41 throws have detailed 3D figures. The 19 ground techniques (holds, strangles and armlocks) use simple figures.
+All 60 techniques have detailed 3D figures: 41 throws and 19 ground techniques (holds, strangles and armlocks).
 
 ## Use it
 
@@ -20,11 +20,11 @@ Answers are saved in the browser you study in. They don't move between devices, 
 | --- | --- |
 | `index.html` | The app: cards, examiner mode, list |
 | `fig.js` | Draws the detailed figures; holds their steps, camera angles and red marks |
-| `fig-body.json`, `clip-*.json` | The detailed figures and one recorded movement per throw |
-| `moves.js` | The simple figures |
+| `fig-body.json`, `clip-*.json` | The detailed figures and one recorded movement per technique |
+| `moves.js` | Simple figures for a technique without a detailed one (none at the moment) |
 | `voice.js` | Recordings of the technique names |
 | `three.min.js` | three.js r149, the 3D library |
-| `build-kit.txt` | Source code and notes for making more detailed throws (the app doesn't load it) |
+| `build-kit.txt` | Source code and notes for making the detailed figures (the app doesn't load it) |
 
 ## Credits
 
